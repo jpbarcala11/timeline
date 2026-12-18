@@ -492,6 +492,7 @@
         <button id="modTabP" class="on">Pendentes</button>
         <button id="modTabR">Recusadas</button>
         <div class="spacer"></div>
+        <button id="modChecar" title="Busca agora no Dropbox, sem esperar os 15 minutos">Checar fotos novas</button>
         <button id="modFechar">Fechar</button>
       </div>
       <div id="modConta"></div>
@@ -2257,16 +2258,7 @@ async function pintarContaDropbox(){
     ` · última busca ${quando?`${p2(quando.getHours())}:${p2(quando.getMinutes())} de ${quando.getDate()}/${quando.getMonth()+1}`:'ainda não houve'}`+
     ` · ${st.total_importadas} trazidas até hoje`+
     (st.ultimo_erro?` · <span class="err" title="${esc(st.ultimo_erro)}">o último envio teve erro</span>`:'')+
-    ` <button id="dbxBuscar">Buscar agora</button> <button id="dbxSair">Desconectar</button>`;
-  document.getElementById('dbxBuscar').onclick=async ev=>{
-    ev.target.disabled=true; ev.target.textContent='buscando…';
-    try{
-      const r=await nuvem.dropbox.buscarAgora();
-      const n=(r.resultados||[]).reduce((a,x)=>a+(x.importadas||0),0);
-      showToast(n?`${n} foto(s) nova(s) chegaram.`:'Nenhuma foto nova no Dropbox.',[]);
-    }catch(err){ showToast('A busca falhou: '+esc(err.message),[]); }
-    await carregarMod();
-  };
+    ` <button id="dbxSair">Desconectar</button>`;
   document.getElementById('dbxSair').onclick=async()=>{
     if(!confirm('Desconectar o Dropbox? As fotos já trazidas continuam aqui.')) return;
     await nuvem.dropbox.desconectar(); pintarContaDropbox();
@@ -2395,6 +2387,20 @@ document.getElementById('modTabP').onclick=()=>{ MOD.aba='pendente'; carregarMod
 document.getElementById('modTabR').onclick=()=>{ MOD.aba='recusada'; carregarMod(); };
 document.getElementById('modFechar').onclick=()=>modWrap.classList.remove('open');
 btnMod.onclick=()=>{ modWrap.classList.add('open'); carregarMod(); };
+document.getElementById('modChecar').onclick=async ev=>{
+  const b=ev.currentTarget; if(b.disabled) return;
+  b.disabled=true; b.textContent='checando…';
+  try{
+    const r=await nuvem.dropbox.buscarAgora();
+    const x=(r.resultados||[])[0]||{};
+    const n=x.importadas||0, resto=x.restantes||0;
+    showToast(x.erro?'A busca falhou: '+esc(x.erro)
+      :x.fila_cheia?'A fila já tem 300 fotos. Aprove ou recuse algumas para chegarem mais.'
+      :(n?`${n} foto(s) nova(s) chegaram`:'Nenhuma foto nova no Dropbox')+(resto?` · ainda há ${resto} no Dropbox, clique de novo para trazer mais`:''),[]);
+  }catch(err){ showToast('A busca falhou: '+esc(err.message),[]); }
+  b.disabled=false; b.textContent='Checar fotos novas';
+  await carregarMod();
+};
 
 // ---------- BOOT ----------
 (async function boot(){
