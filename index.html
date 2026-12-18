@@ -163,7 +163,7 @@
 
   .cluster{position:absolute;transform:translate(-50%,-50%);background:var(--ivory);
     border:1px solid var(--mist);border-radius:var(--r-pill);padding:2px 8px;font-size:10px;
-    color:var(--steel);cursor:pointer;z-index:5}
+    color:var(--steel);cursor:pointer;z-index:5;white-space:nowrap}
 
   /* ---- o ember: o AGORA é a única brasa da página ---- */
   #now{position:absolute;top:30px;bottom:0;width:0;border-left:1px solid rgba(255,104,44,.45);pointer-events:none;z-index:6}
@@ -940,7 +940,10 @@ function ticks(){
   const step=chooseStep(100), out=[], t0=x2t(0), t1=x2t(W());
   if(step.fixed!==undefined){
     const f=step.fixed, off=-new Date(t0).getTimezoneOffset()*M;
-    let t=Math.floor((t0+off)/f)*f-off;
+    // semanas começam no domingo (1/1/1970 foi quinta; 4/1/1970, domingo),
+    // igual aos grupos de semana da linha
+    const dom=f>=7*DAY?3*DAY:0;
+    let t=Math.floor((t0+off-dom)/f)*f+dom-off;
     for(;t<t1&&out.length<200;t+=f) out.push(t);
   }else{
     let d=new Date(t0);
@@ -963,6 +966,51 @@ function fitTo(evs,{withNow=false}={}){
   state.center=(a+b)/2;
   state.msPerPx=Math.min(MAX_MSPX,Math.max(MIN_MSPX,(b-a)/Math.max(200,W()-30)));
   state.follow=false; syncFollow();
+}
+
+// ---------- PERÍODOS PARA AGRUPAR ----------
+// Do menor para o maior. ini(t) dá o início do período que contém t, no fuso
+// local; prox(k) o início do seguinte; ms é o tamanho aproximado, só para
+// decidir qual período cabe no zoom.
+const GRUPO_MIN_PX=48;
+const fixo=(f,nome)=>({ms:f,
+  ini:t=>{const off=-new Date(t).getTimezoneOffset()*M; return Math.floor((t+off)/f)*f-off;},
+  prox:k=>k+f, nome});
+const hm=d=>`${p2(d.getHours())}:${p2(d.getMinutes())}`;
+const PERIODOS=[
+  fixo(1,t=>{const d=new Date(t);return `${hm(d)}:${p2(d.getSeconds())}.${p3(d.getMilliseconds())}`;}),
+  fixo(10,t=>{const d=new Date(t);return `${hm(d)}:${p2(d.getSeconds())}.${p3(d.getMilliseconds())}`;}),
+  fixo(100,t=>{const d=new Date(t);return `${hm(d)}:${p2(d.getSeconds())}.${p3(d.getMilliseconds()).slice(0,1)}`;}),
+  fixo(S,t=>{const d=new Date(t);return `${hm(d)}:${p2(d.getSeconds())}`;}),
+  fixo(10*S,t=>{const d=new Date(t);return `${hm(d)}:${p2(d.getSeconds())}`;}),
+  fixo(M,t=>hm(new Date(t))),
+  fixo(10*M,t=>{const d=new Date(t);return `${d.getDate()} ${MES[d.getMonth()]} ${hm(d)}`;}),
+  {ms:H, ini:t=>{const d=new Date(t);d.setMinutes(0,0,0);return d.getTime();},
+   prox:k=>k+H, nome:t=>{const d=new Date(t);return `${d.getDate()} ${MES[d.getMonth()]} ${d.getHours()}h`;}},
+  {ms:6*H, ini:t=>{const d=new Date(t);d.setHours(Math.floor(d.getHours()/6)*6,0,0,0);return d.getTime();},
+   prox:k=>{const d=new Date(k);d.setHours(d.getHours()+6);return d.getTime();},
+   nome:t=>{const d=new Date(t),h=d.getHours();return `${d.getDate()} ${MES[d.getMonth()]} ${h}h–${h+6}h`;}},
+  {ms:DAY, ini:t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime();},
+   prox:k=>{const d=new Date(k);d.setDate(d.getDate()+1);return d.getTime();},
+   nome:t=>{const d=new Date(t);return `${d.getDate()} ${MES[d.getMonth()]} ${d.getFullYear()}`;}},
+  // semana de domingo a sábado, como no calendário brasileiro
+  {ms:7*DAY, ini:t=>{const d=new Date(t);d.setHours(0,0,0,0);d.setDate(d.getDate()-d.getDay());return d.getTime();},
+   prox:k=>{const d=new Date(k);d.setDate(d.getDate()+7);return d.getTime();},
+   nome:t=>{const a=new Date(t),b=new Date(t);b.setDate(b.getDate()+6);
+     return a.getMonth()===b.getMonth()?`${a.getDate()}–${b.getDate()} ${MES[a.getMonth()]}`
+       :`${a.getDate()} ${MES[a.getMonth()]}–${b.getDate()} ${MES[b.getMonth()]}`;}},
+  {ms:CAL_MS.M, ini:t=>{const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),1).getTime();},
+   prox:k=>{const d=new Date(k);return new Date(d.getFullYear(),d.getMonth()+1,1).getTime();},
+   nome:t=>{const d=new Date(t);return `${MES[d.getMonth()]} ${d.getFullYear()}`;}},
+  ...[1,10,100,1000].map(n=>({ms:n*CAL_MS.y,
+   ini:t=>new Date(Math.floor(new Date(t).getFullYear()/n)*n,0,1).getTime(),
+   prox:k=>new Date(new Date(k).getFullYear()+n,0,1).getTime(),
+   nome:t=>{const y=new Date(t).getFullYear();
+     return n===1?String(y):n===10?`anos ${y}`:n===100?`${y}–${y+99}`:`${y}–${y+999}`;}})),
+];
+function periodoDoZoom(){
+  for(const p of PERIODOS) if(p.ms/state.msPerPx>=GRUPO_MIN_PX) return p;
+  return PERIODOS[PERIODOS.length-1];
 }
 
 // ---------- RENDER DA LINHA ----------
@@ -1035,19 +1083,28 @@ function laneHtml(ids,li,n,w,now){
     .filter(e=>{const a=t2x(e.t0),b=e.t1?t2x(e.t1):a; return b>-300&&a<w+300;})
     .sort((a,b)=>a.t0-b.t0);
 
-  const items=[]; let buf=[],bufX=0,lastX=-1e9;
-  const flush=()=>{ if(!buf.length)return;
-    if(buf.length===1) items.push({type:'ev',e:buf[0]});
-    else items.push({type:'cluster',ids:buf.map(e=>e.id),x:bufX,n:buf.length});
-    buf=[]; };
+  // Agrupa por período do calendário, conforme o zoom: no zoom de meses junta
+  // por mês; aproximando, por semana, dia, hora…; afastando, por ano, década.
+  // O período escolhido é o menor que ainda ocupa GRUPO_MIN_PX na tela.
+  const per=periodoDoZoom();
+  const items=[], porPeriodo=new Map();
   for(const e of vis){
     const x0=t2x(e.t0);
-    if(e.t1&&(t2x(e.t1)-x0)>5){ flush(); items.push({type:'ev',e}); lastX=-1e9; continue; }
-    if(x0-lastX<15){ buf.push(e); bufX=(bufX+x0)/2; }
-    else { flush(); buf=[e]; bufX=x0; }
-    lastX=x0;
+    if(e.t1&&(t2x(e.t1)-x0)>5){ items.push({type:'ev',e}); continue; }
+    const k=per.ini(e.t0);
+    let g=porPeriodo.get(k);
+    if(!g){ g={k,evs:[]}; porPeriodo.set(k,g); items.push({type:'grupo',g}); }
+    g.evs.push(e);
   }
-  flush();
+  for(let i=0;i<items.length;i++){
+    const it=items[i]; if(it.type!=='grupo') continue;
+    const {k,evs}=it.g;
+    if(evs.length===1){ items[i]={type:'ev',e:evs[0]}; continue; }
+    const fim=per.prox(k);
+    items[i]={type:'cluster',ids:evs.map(e=>e.id),n:evs.length,b0:k,b1:fim,
+      x:t2x(k+(fim-k)/2),nome:per.nome(k)};
+  }
+  items.sort((a,b)=>(a.type==='cluster'?a.x:t2x(a.e.t0))-(b.type==='cluster'?b.x:t2x(b.e.t0)));
 
   const rowsUp=[],rowsDn=[];
   const maxRows=Math.max(1,Math.floor((band.h/2-30)/ROW));
@@ -1069,8 +1126,8 @@ function laneHtml(ids,li,n,w,now){
     const label=it.type==='ev'
       ? `${thumb?`<img class="thumb" src="${thumb.thumbUrl||thumb.url}">`:''}<span>${esc(it.e.title)}</span>`+
         `${nAtt&&!thumb?`<span class="clip">📎${nAtt}</span>`:''}<span class="t">${fmtShort(it.e.t0)}</span>`
-      : `${it.n} itens`;
-    const lw=(it.type==='ev'?it.e.title.length*6.1+58+(thumb?20:0)+(nAtt&&!thumb?22:0):52);
+      : `${esc(it.nome)} · ${it.n} itens`;
+    const lw=(it.type==='ev'?it.e.title.length*6.1+58+(thumb?20:0)+(nAtt&&!thumb?22:0):(it.nome.length+String(it.n).length+8)*5.6+18);
     const from=x0-2,to=x0+lw+10;
 
     let side=null,row=0;
@@ -1085,8 +1142,9 @@ function laneHtml(ids,li,n,w,now){
 
     if(it.type==='cluster'){
       html+=`<div class="leader" style="left:${x0}px;top:${Math.min(ay,ly)}px;height:${Math.abs(ly-ay)}px"></div>`;
-      html+=`<div class="cluster" data-cluster="${it.ids.join(',')}" style="left:${x0}px;top:${ay}px">${it.n}</div>`;
-      html+=`<div class="cluster" data-cluster="${it.ids.join(',')}" style="left:${x0+lw/2}px;top:${ly}px">${label}</div>`;
+      const dc=`data-cluster="${it.ids.join(',')}" data-b0="${it.b0}" data-b1="${it.b1}" title="${esc(it.nome)}: ${it.n} itens. Clique para abrir."`;
+      html+=`<div class="cluster" ${dc} style="left:${x0}px;top:${ay}px">${it.n}</div>`;
+      html+=`<div class="cluster" ${dc} style="left:${x0+lw/2}px;top:${ly}px">${label}</div>`;
       continue;
     }
     const e=it.e,tent=e.status==='tentative'?' tent':'',sel=state.selected===e.id?' sel':'';
@@ -2122,8 +2180,17 @@ window.addEventListener('mouseup',()=>{dragging=false;canvas.classList.remove('d
 canvas.addEventListener('click',ev=>{
   if(moved>4)return;
   const cl=ev.target.closest('.cluster');
-  if(cl){ const ids=cl.dataset.cluster.split(',');
-    fitTo(EVENTS.filter(e=>ids.includes(e.id))); render(); return; }
+  if(cl){
+    // Abre o período do grupo: clicar em "jan 2026" mostra janeiro inteiro,
+    // já agrupado pelo período seguinte (semanas, dias…).
+    const b0=+cl.dataset.b0, b1=+cl.dataset.b1;
+    if(b1>b0){
+      const pad=(b1-b0)*0.04;
+      state.center=(b0+b1)/2;
+      state.msPerPx=Math.min(MAX_MSPX,Math.max(MIN_MSPX,(b1-b0+2*pad)/Math.max(200,W()-30)));
+      state.follow=false; syncFollow();
+    }else{ const ids=cl.dataset.cluster.split(','); fitTo(EVENTS.filter(e=>ids.includes(e.id))); }
+    render(); return; }
   const hit=ev.target.closest('[data-id]');
   if(hit){
     const id=hit.dataset.id;
