@@ -115,8 +115,16 @@ async function buscarConta(c: any, inicio: number) {
       lista = await rpc(at, 'files/list_folder', { path: c.pasta, include_media_info: true, limit: 200 });
     } catch (err) {
       if (String(err).includes('not_found')) {
+        // O Dropbox traduz o nome da pasta (ex.: "Uploads de câmera").
+        // Procura na raiz uma pasta com "câmera"/"camera" no nome e passa a usá-la.
+        const raiz = await rpc(at, 'files/list_folder', { path: '', limit: 2000 });
+        const achada = raiz.entries.find((x: any) => x['.tag'] === 'folder' && /c[aâ]mera|camera/i.test(x.name));
+        if (achada) {
+          await admin.from('dropbox_conexao').update({ pasta: achada.path_display }).eq('owner_id', ownerId);
+          return buscarConta({ ...c, pasta: achada.path_display }, inicio);
+        }
         await admin.from('dropbox_conexao').update({ ultima_busca: new Date().toISOString(), ultimo_erro: null }).eq('owner_id', ownerId);
-        return { owner: ownerId, importadas: 0, aviso: 'pasta ainda não existe' };
+        return { owner: ownerId, importadas: 0, aviso: 'pasta ainda não existe', pastas_na_raiz: raiz.entries.filter((x: any) => x['.tag'] === 'folder').map((x: any) => x.name).slice(0, 20) };
       }
       throw err;
     }
