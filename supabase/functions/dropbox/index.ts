@@ -33,7 +33,7 @@ const IMAGEM = /\.(jpe?g|png|heic|heif|tiff?|webp|gif|bmp)$/i;
 const POR_RODADA = 25;          // fotos por conta a cada execução
 const MAX_ESPERANDO = 300;      // fotos na fila de uma vez (~120 MB), protege o 1 GB grátis
 const ORCAMENTO_MS = 100_000;   // para antes do limite de tempo da função
-const FUSO_PADRAO = '-03:00';   // nomes do Camera Uploads vêm na hora local
+const FUSO = 'America/Sao_Paulo'; // nomes do Camera Uploads vêm na hora local
 
 // ------------------------------------------------------------------ Dropbox --
 async function tokenDropbox(params: Record<string, string>) {
@@ -88,13 +88,28 @@ function tamanhoJpeg(b: Uint8Array): [number, number] | null {
   return null;
 }
 
+// Hora local de São Paulo -> instante. Considera o horário de verão que o
+// Brasil teve até 2019 (foto de fevereiro de 2016 é -02:00, não -03:00).
+function horaLocal(a: number, me: number, d: number, h: number, mi: number, se: number) {
+  const ingenuo = Date.UTC(a, me - 1, d, h, mi, se);
+  let ms = ingenuo + 3 * 3600_000;
+  for (let i = 0; i < 2; i++) {
+    const nome = new Intl.DateTimeFormat('en-US', { timeZone: FUSO, timeZoneName: 'longOffset' })
+      .formatToParts(new Date(ms)).find(p => p.type === 'timeZoneName')?.value || 'GMT-03:00';
+    const o = /GMT([+-])(\d{2}):?(\d{2})?/.exec(nome);
+    const off = o ? (o[1] === '-' ? -1 : 1) * (+o[2] * 60 + +(o[3] || 0)) : -180;
+    ms = ingenuo - off * 60_000;
+  }
+  return ms;
+}
+
 // Data em que a foto foi tirada: EXIF (via Dropbox) → nome do arquivo → envio.
 function dataDaFoto(e: any): { ms: number; fonte: string } {
   const tt = e.media_info?.metadata?.time_taken;
   if (tt) { const ms = Date.parse(tt); if (!isNaN(ms)) return { ms, fonte: 'exif' }; }
   const m = /(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.(\d{2})/.exec(e.name);
   if (m) {
-    const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${FUSO_PADRAO}`);
+    const ms = horaLocal(+m[1], +m[2], +m[3], +m[4], +m[5], +m[6]);
     if (!isNaN(ms)) return { ms, fonte: 'nome do arquivo' };
   }
   return { ms: Date.parse(e.client_modified || e.server_modified), fonte: 'data do envio' };
