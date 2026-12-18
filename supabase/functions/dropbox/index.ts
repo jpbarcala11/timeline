@@ -31,6 +31,7 @@ const json = (body: unknown, status = 200) =>
 
 const IMAGEM = /\.(jpe?g|png|heic|heif|tiff?|webp|gif|bmp)$/i;
 const POR_RODADA = 25;          // fotos por conta a cada execução
+const MAX_ESPERANDO = 300;      // fotos na fila de uma vez (~120 MB), protege o 1 GB grátis
 const ORCAMENTO_MS = 100_000;   // para antes do limite de tempo da função
 const FUSO_PADRAO = '-03:00';   // nomes do Camera Uploads vêm na hora local
 
@@ -137,8 +138,13 @@ async function buscarConta(c: any, inicio: number) {
     // Mais antigas primeiro, para a linha se preencher em ordem.
     fotos.sort((a, b) => dataDaFoto(a).ms - dataDaFoto(b).ms);
 
+    // Fila cheia: as próximas esperam no Dropbox até ele moderar.
+    const { count: esperando } = await admin.from('foto_pendente').select('id', { count: 'exact', head: true })
+      .eq('owner_id', ownerId).eq('estado', 'pendente');
+    const vagas = Math.max(0, Math.min(POR_RODADA, MAX_ESPERANDO - (esperando || 0)));
+
     for (const e of fotos) {
-      if (importadas >= POR_RODADA || Date.now() - inicio > ORCAMENTO_MS) break;
+      if (importadas >= vagas || Date.now() - inicio > ORCAMENTO_MS) break;
       try {
         // Já importada antes (a exclusão no Dropbox falhou)? Só apaga de novo.
         const { data: ja } = await admin.from('foto_pendente').select('id')
@@ -174,7 +180,7 @@ async function buscarConta(c: any, inicio: number) {
       ultimo_erro: erros.length ? erros.join(' | ').slice(0, 1000) : null,
       total_importadas: (c.total_importadas || 0) + importadas,
     }).eq('owner_id', ownerId);
-    return { owner: ownerId, importadas, restantes: Math.max(0, fotos.length - importadas), erros };
+    return { owner: ownerId, importadas, restantes: Math.max(0, fotos.length - importadas), fila_cheia: vagas === 0, erros };
   } catch (err) {
     const msg = String((err as Error)?.message || err).slice(0, 1000);
     await admin.from('dropbox_conexao').update({ ultima_busca: new Date().toISOString(), ultimo_erro: msg }).eq('owner_id', ownerId);
