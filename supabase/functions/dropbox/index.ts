@@ -30,8 +30,9 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 const IMAGEM = /\.(jpe?g|png|heic|heif|tiff?|webp|gif|bmp)$/i;
-const POR_RODADA = 25;          // fotos por conta a cada execução
-const MAX_ESPERANDO = 300;      // fotos na fila de uma vez (~120 MB), protege o 1 GB grátis
+const POR_RODADA = 150;         // fotos por conta a cada execução
+const EM_PARALELO = 5;          // fotos processadas ao mesmo tempo
+const MAX_ESPERANDO = 600;      // fotos na fila de uma vez (~240 MB), protege o 1 GB grátis
 const ORCAMENTO_MS = 100_000;   // para antes do limite de tempo da função
 const FUSO = 'America/Sao_Paulo'; // nomes do Camera Uploads vêm na hora local
 
@@ -158,37 +159,46 @@ async function buscarConta(c: any, inicio: number) {
       .eq('owner_id', ownerId).eq('estado', 'pendente');
     const vagas = Math.max(0, Math.min(POR_RODADA, MAX_ESPERANDO - (esperando || 0)));
 
-    for (const e of fotos) {
-      if (importadas >= vagas || Date.now() - inicio > ORCAMENTO_MS) break;
-      try {
-        // Já importada antes (a exclusão no Dropbox falhou)? Só apaga de novo.
-        const { data: ja } = await admin.from('foto_pendente').select('id')
-          .eq('owner_id', ownerId).eq('origem', 'dropbox').eq('origem_id', e.id).maybeSingle();
-        if (!ja) {
-          const [grande, mini] = await Promise.all([
-            miniatura(at, e.id, 'w2048h1536'), miniatura(at, e.id, 'w256h256'),
-          ]);
-          const base = `${ownerId}/dropbox/${crypto.randomUUID()}`;
-          const up1 = await admin.storage.from('anexos').upload(base + '.jpg', grande, { contentType: 'image/jpeg' });
-          if (up1.error) throw up1.error;
-          const up2 = await admin.storage.from('thumbs').upload(base + '-mini.jpg', mini, { contentType: 'image/jpeg' });
-          if (up2.error) throw up2.error;
-          const dim = tamanhoJpeg(grande);
-          const { ms, fonte } = dataDaFoto(e);
-          const ins = await admin.from('foto_pendente').insert({
-            owner_id: ownerId, origem: 'dropbox', origem_id: e.id,
-            nome: e.name, ts_ms: ms, ts_fonte: fonte,
-            caminho_grande: base + '.jpg', caminho_mini: base + '-mini.jpg',
-            bytes: grande.length, largura: dim?.[0] ?? null, altura: dim?.[1] ?? null,
-          });
-          if (ins.error) throw ins.error;
-          importadas++;
-        }
-        await rpc(at, 'files/delete_v2', { path: e.id });
-      } catch (err) {
-        erros.push(`${e.name}: ${String((err as Error)?.message || err).slice(0, 200)}`);
-        if (erros.length >= 5) break;
+    const umaFoto = async (e: any) => {
+      // Já importada antes (a exclusão no Dropbox falhou)? Só apaga de novo.
+      const { data: ja } = await admin.from('foto_pendente').select('id')
+        .eq('owner_id', ownerId).eq('origem', 'dropbox').eq('origem_id', e.id).maybeSingle();
+      let nova = false;
+      if (!ja) {
+        const [grande, mini] = await Promise.all([
+          miniatura(at, e.id, 'w2048h1536'), miniatura(at, e.id, 'w256h256'),
+        ]);
+        const base = `${ownerId}/dropbox/${crypto.randomUUID()}`;
+        const up1 = await admin.storage.from('anexos').upload(base + '.jpg', grande, { contentType: 'image/jpeg' });
+        if (up1.error) throw up1.error;
+        const up2 = await admin.storage.from('thumbs').upload(base + '-mini.jpg', mini, { contentType: 'image/jpeg' });
+        if (up2.error) throw up2.error;
+        const dim = tamanhoJpeg(grande);
+        const { ms, fonte } = dataDaFoto(e);
+        const ins = await admin.from('foto_pendente').insert({
+          owner_id: ownerId, origem: 'dropbox', origem_id: e.id,
+          nome: e.name, ts_ms: ms, ts_fonte: fonte,
+          caminho_grande: base + '.jpg', caminho_mini: base + '-mini.jpg',
+          bytes: grande.length, largura: dim?.[0] ?? null, altura: dim?.[1] ?? null,
+        });
+        if (ins.error) throw ins.error;
+        nova = true;
       }
+      await rpc(at, 'files/delete_v2', { path: e.id });
+      return nova;
+    };
+
+    // De EM_PARALELO em EM_PARALELO: o Dropbox esvazia rápido o bastante para
+    // acompanhar o iPhone subindo o rolo inteiro.
+    const alvo = fotos.slice(0, vagas);
+    for (let i = 0; i < alvo.length; i += EM_PARALELO) {
+      if (Date.now() - inicio > ORCAMENTO_MS || erros.length >= 5) break;
+      const lote = alvo.slice(i, i + EM_PARALELO);
+      const res = await Promise.allSettled(lote.map(umaFoto));
+      res.forEach((r, k) => {
+        if (r.status === 'fulfilled') { if (r.value) importadas++; }
+        else erros.push(`${lote[k].name}: ${String((r.reason as Error)?.message || r.reason).slice(0, 200)}`);
+      });
     }
     await admin.from('dropbox_conexao').update({
       ultima_busca: new Date().toISOString(),

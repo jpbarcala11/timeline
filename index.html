@@ -492,7 +492,7 @@
         <button id="modTabP" class="on">Pendentes</button>
         <button id="modTabR">Recusadas</button>
         <div class="spacer"></div>
-        <button id="modChecar" title="Busca agora no Dropbox, sem esperar os 15 minutos">Checar fotos novas</button>
+        <button id="modChecar" title="Busca agora no Dropbox, sem esperar os 5 minutos">Checar fotos novas</button>
         <button id="modFechar">Fechar</button>
       </div>
       <div id="modConta"></div>
@@ -2227,7 +2227,7 @@ document.getElementById('loginEmail').onkeydown=ev=>{
 
 // ---------- FOTOS PARA APROVAR (Dropbox → fila → linha) ----------
 // As fotos chegam sozinhas: o iPhone manda para o Dropbox, a função do
-// Supabase busca de 15 em 15 minutos e deixa aqui. Aprovar = virar marcação
+// Supabase busca de 5 em 5 minutos e deixa aqui. Aprovar = virar marcação
 // no assunto Fotos, na data em que a foto foi tirada.
 const modWrap=document.getElementById('modWrap'), modGrid=document.getElementById('modGrid'),
       modConta=document.getElementById('modConta'), btnMod=document.getElementById('btnMod'),
@@ -2287,7 +2287,7 @@ function pintarMod(){
     MOD.sel.size?`${MOD.sel.size} selecionada(s)`:'toque nas fotos para selecionar';
   if(!MOD.fotos.length){
     modGrid.innerHTML=`<div class="modVazio">${MOD.aba==='pendente'
-      ?'Nenhuma foto esperando.<br>As fotos novas do iPhone aparecem aqui sozinhas, em até 15 minutos depois de chegarem ao Dropbox.'
+      ?'Nenhuma foto esperando.<br>As fotos novas do iPhone aparecem aqui sozinhas, em até 5 minutos depois de chegarem ao Dropbox.'
       :'Nenhuma foto recusada.'}</div>`;
     return;
   }
