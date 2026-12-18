@@ -471,7 +471,7 @@ export async function resolverUrls(events) {
 // Aqui ficam: conectar a conta, ler a fila, aprovar e recusar.
 
 // Chave pública do app do Dropbox (não é segredo: o PKCE dispensa o App secret).
-export const DROPBOX_APP_KEY = '';
+export const DROPBOX_APP_KEY = 'x2ruzgue0jcwpxy';
 const DROPBOX_REDIRECT = location.hostname === 'jpbarcala11.github.io'
   ? 'https://jpbarcala11.github.io/timeline/'
   : location.origin + location.pathname;
