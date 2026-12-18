@@ -1013,6 +1013,18 @@ function periodoDoZoom(){
   return PERIODOS[PERIODOS.length-1];
 }
 
+let botaoApertado=false;
+window.addEventListener('pointerdown',()=>{ botaoApertado=true; },true);
+window.addEventListener('pointerup',()=>{ botaoApertado=false; },true);
+window.addEventListener('pointercancel',()=>{ botaoApertado=false; },true);
+// Só o que depende do relógio: a linha e o ponto do AGORA e o tracejado do futuro.
+function moverAgora(){
+  const w=W(), xn=t2x(Date.now()), nx=Math.max(0,Math.min(w,xn));
+  nowEl.style.left=xn+'px'; nowLbl.style.left=xn+'px';
+  for(const d of dotsEl.children) d.style.left=xn+'px';
+  for(const f of layers.querySelectorAll('.axisFuture')){ f.style.left=nx+'px'; f.style.width=Math.max(0,w-nx)+'px'; }
+}
+
 // ---------- RENDER DA LINHA ----------
 const ROW=26, GAP=14;
 function render(){
@@ -1066,6 +1078,25 @@ function render(){
   `centro: ${fmtFull(state.center,state.msPerPx<50)} · escala: ${scaleName()}`;
 
   positionPopover();
+  listaAcompanha();
+}
+
+// O painel da direita mostra só o trecho que está na tela, e acompanha zoom e
+// arrasto. Espera a linha parar um instante antes de refazer a lista, e não
+// refaz se o conjunto de itens é o mesmo (nem enquanto você digita no editor).
+let listaTimer=null, listaChave='';
+function noTrecho(e){
+  const a=x2t(0), b=x2t(W());
+  return (e.t1||e.t0)>=a && e.t0<=b;
+}
+function listaAcompanha(){
+  clearTimeout(listaTimer);
+  listaTimer=setTimeout(()=>{
+    if(state.view==='projetos') return;
+    if(listEl.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select')) return;
+    const chave=visible().filter(e=>noTrecho(e)||e.id===state.selected).map(e=>e.id).join(',');
+    if(chave!==listaChave) renderList();
+  },120);
 }
 
 function syncDots(n){
@@ -1405,21 +1436,28 @@ function renderList(){
   const passa=e=>!proj||(
     (!f.texto||e.title.toLowerCase().includes(f.texto)) &&
     (!f.estado||(f.estado==='atrasado'?atrasado(e):e.estadoItem===f.estado)));
-  const evs=(proj?itens().filter(e=>isOn(e.topic)):visible())
-    .filter(passa).slice().sort((a,b)=>a.t0-b.t0);
+  const todos=(proj?itens().filter(e=>isOn(e.topic)):visible()).filter(passa);
+  const evs=(proj?todos:todos.filter(e=>noTrecho(e)||e.id===state.selected))
+    .slice().sort((a,b)=>a.t0-b.t0);
+  if(!proj) listaChave=evs.map(e=>e.id).join(',');
   const on=TOPICS.filter(t=>isOn(t.id));
   document.getElementById('sideTitle').textContent= proj ? 'Itens do projeto' :
   on.length===TOPICS.length?'Tudo':on.length===1?on[0].name:on.length?`${on.length} assuntos`:'Nada ligado';
-  document.getElementById('sideCount').textContent=evs.length+' itens';
+  document.getElementById('sideCount').textContent= proj||evs.length===todos.length
+    ? evs.length+' itens' : `${evs.length} de ${todos.length} itens na tela`;
   listEl.innerHTML='';
   if(!evs.length){
     listEl.innerHTML= proj
       ? '<div class="empty">Nenhum item de projeto ainda.<br>Use o <b>+</b> para criar a primeira história.</div>'
-      : '<div class="empty">Nada aqui ainda.<br>Use o <b>+</b> para criar um item, ou arraste uma foto para a linha.</div>';
+      : todos.length
+        ? '<div class="empty">Nenhum item neste trecho da linha.<br>Arraste a linha ou afaste o zoom para ver mais.</div>'
+        : '<div class="empty">Nada aqui ainda.<br>Use o <b>+</b> para criar um item, ou arraste uma foto para a linha.</div>';
     return;
   }
 
-  let dividerDone=false;
+  // Com a lista mostrando só um trecho, o divisor AGORA só aparece se o agora
+  // estiver nesse trecho.
+  let dividerDone=!proj&&evs.length<todos.length&&!(x2t(0)<=now&&now<=x2t(W()));
   for(const e of evs){
     // Na visão de projetos o divisor AGORA engana: item de backlog tem data
     // provisória, então ele cairia num lado qualquer da linha sem querer dizer nada.
@@ -1701,9 +1739,9 @@ function select(id,{center=true,where='list'}={}){
   if(e&&center){ state.center=e.t1?(e.t0+e.t1)/2:e.t0; state.follow=false; syncFollow(); }
   if(e&&where==='popover') openPopover(e); else closePopover();
   render(); renderList();
-  if(where==='list'){
+  if(id!=null){
     const el=listEl.querySelector(`.item[data-id="${id}"]`);
-    if(el) el.scrollIntoView({block:'nearest'});
+    if(el) el.scrollIntoView({block:where==='list'?'nearest':'center'});
   }
 }
 listEl.addEventListener('click',ev=>{
@@ -2557,7 +2595,15 @@ document.getElementById('modChecar').onclick=async ev=>{
   }
   refreshStorageLbl();
   try{ if(navigator.storage&&navigator.storage.persist) await navigator.storage.persist(); }catch{}
-  setInterval(()=>{ if(state.follow||state.msPerPx<20000) render(); },1000/30);
+  // A 30 quadros por segundo só se move o AGORA. Reconstruir a linha inteira
+  // a cada quadro trocava os cards por cópias no meio do clique, e o clique
+  // caía no vazio: era por isso que clicar num item, com zoom de minutos,
+  // não fazia nada.
+  setInterval(()=>{
+    if(botaoApertado) return;
+    if(state.follow) render();
+    else if(state.msPerPx<20000) moverAgora();
+  },1000/30);
 
   // Voltando do link do e-mail, o Supabase troca o token e a sessão aparece aqui.
   nuvem.auth.aoMudar(u=>{ if(u && !USUARIO) location.reload(); });
