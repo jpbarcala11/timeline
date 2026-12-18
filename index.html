@@ -397,6 +397,44 @@
     .ghost{transition:opacity .2s}
     #side{transition:none}
   }
+
+  /* ---- moderação de fotos (chegam sozinhas pelo Dropbox) ---- */
+  #btnMod{display:none} #btnMod.vis{display:inline-block}
+  #btnMod .n{display:inline-block;min-width:16px;margin-left:5px;padding:0 5px;border-radius:var(--r-tag);
+    background:var(--ember);color:var(--white);font-size:10px;line-height:16px;text-align:center}
+  #btnMod .n:empty{display:none}
+  #modWrap{position:fixed;inset:0;background:rgba(32,32,32,.42);z-index:100;display:none;
+    align-items:stretch;justify-content:center;padding:3vh 2vw}
+  #modWrap.open{display:flex}
+  #modBox{background:var(--white);border:1px solid var(--graphite);border-radius:var(--r-card);
+    width:min(1100px,100%);display:flex;flex-direction:column;overflow:hidden}
+  .modHead{display:flex;align-items:center;gap:10px;padding:16px 20px 10px;flex-wrap:wrap}
+  .modHead h3{margin:0;font-family:var(--font-display);font-weight:400;font-size:24px;letter-spacing:-.02em}
+  .modHead .spacer{flex:1}
+  #modConta{padding:0 20px 10px;font-size:12px;color:var(--steel);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  #modConta .err{color:var(--ember)}
+  .modBar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 20px;background:var(--ash);
+    border-top:1px solid var(--mist);border-bottom:1px solid var(--mist);font-size:12px;color:var(--steel)}
+  .modBar input[type=date]{border:1px solid var(--mist);border-radius:0;padding:4px 6px;font:inherit;background:var(--white)}
+  .modBar .sep{width:1px;height:20px;background:var(--mist);margin:0 4px}
+  #modGrid{flex:1;overflow:auto;padding:6px 20px 20px}
+  .modDia{display:flex;align-items:center;gap:8px;margin:18px 0 8px;font-size:12px;color:var(--steel)}
+  .modDia b{font-family:var(--font-display);font-weight:400;font-size:15px;color:var(--graphite)}
+  .modDia button{padding:2px 8px;font-size:11px}
+  .modFotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px}
+  .modFoto{position:relative;aspect-ratio:1;background:var(--fog);border-radius:var(--r-card);overflow:hidden;cursor:pointer;
+    outline:2px solid transparent;outline-offset:-2px}
+  .modFoto img{width:100%;height:100%;object-fit:cover;display:block}
+  .modFoto.sel{outline-color:var(--graphite)}
+  .modFoto.sel::after{content:'✓';position:absolute;top:6px;left:6px;width:20px;height:20px;border-radius:50%;
+    background:var(--graphite);color:var(--white);font-size:12px;line-height:20px;text-align:center}
+  .modFoto .hora{position:absolute;right:4px;bottom:4px;font-size:10px;color:var(--white);
+    background:rgba(32,32,32,.55);padding:0 5px;border-radius:var(--r-tag);font-variant-numeric:tabular-nums}
+  .modFoto .ver{position:absolute;top:4px;right:4px;padding:0 6px;font-size:11px;opacity:.85}
+  .modVazio{padding:40px 0;text-align:center;color:var(--steel);font-size:13px;line-height:1.6}
+  #modVer{position:fixed;inset:0;background:rgba(32,32,32,.85);z-index:110;display:none;align-items:center;justify-content:center;cursor:zoom-out}
+  #modVer.open{display:flex}
+  #modVer img{max-width:94vw;max-height:94vh;border-radius:var(--r-card)}
 </style>
 </head>
 <body>
@@ -424,6 +462,7 @@
         <button class="danger" id="miWipe">Apagar tudo deste navegador</button>
       </div>
     </div>
+    <button id="btnMod" title="Fotos que chegaram e esperam sua aprovação">Fotos para aprovar<span class="n" id="modN"></span></button>
     <div class="zooms" id="zooms"></div>
     <div class="acct" id="acct">
       <span id="acctWho"></span>
@@ -444,6 +483,32 @@
       <div id="loginMsg"></div>
     </div>
   </div>
+
+
+  <div id="modWrap">
+    <div id="modBox">
+      <div class="modHead">
+        <h3>Fotos para aprovar</h3>
+        <button id="modTabP" class="on">Pendentes</button>
+        <button id="modTabR">Recusadas</button>
+        <div class="spacer"></div>
+        <button id="modFechar">Fechar</button>
+      </div>
+      <div id="modConta"></div>
+      <div class="modBar" id="modBar">
+        <span id="modSelN">nenhuma selecionada</span>
+        <button id="modAprSel">Aprovar selecionadas</button>
+        <button id="modRecSel">Recusar selecionadas</button>
+        <span class="sep"></span>
+        de <input type="date" id="modDe"> até <input type="date" id="modAte">
+        <button id="modAprPer">Aprovar todas do período</button>
+        <span class="sep"></span>
+        <button id="modAprTodas">Aprovar todas</button>
+      </div>
+      <div id="modGrid"></div>
+    </div>
+  </div>
+  <div id="modVer"><img alt=""></div>
 
   <div id="chips"><span class="chips-label">assuntos:</span></div>
 
@@ -2159,6 +2224,178 @@ document.getElementById('loginEmail').onkeydown=ev=>{
   if(ev.key==='Enter') document.getElementById('loginGo').click();
 };
 
+// ---------- FOTOS PARA APROVAR (Dropbox → fila → linha) ----------
+// As fotos chegam sozinhas: o iPhone manda para o Dropbox, a função do
+// Supabase busca de 15 em 15 minutos e deixa aqui. Aprovar = virar marcação
+// no assunto Fotos, na data em que a foto foi tirada.
+const modWrap=document.getElementById('modWrap'), modGrid=document.getElementById('modGrid'),
+      modConta=document.getElementById('modConta'), btnMod=document.getElementById('btnMod'),
+      modN=document.getElementById('modN'), modVer=document.getElementById('modVer');
+const MOD={aba:'pendente', fotos:[], sel:new Set(), ocupado:false};
+const dia=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const MESES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const diaBonito=k=>{ const [y,m,d]=k.split('-'); return `${+d} ${MESES[m-1]} ${y}`; };
+
+async function pintarContadorMod(){
+  if(MODO!=='nuvem') return;
+  btnMod.classList.add('vis');
+  try{ const n=await nuvem.moderacao.contar(); modN.textContent=n?String(n):''; }catch(err){ console.error(err); }
+}
+
+async function pintarContaDropbox(){
+  if(!nuvem.dropbox.configurado()){
+    modConta.innerHTML='Falta configurar a chave do app do Dropbox.'; return;
+  }
+  let st=null; try{ st=await nuvem.dropbox.status(); }catch(err){ console.error(err); }
+  if(!st){
+    modConta.innerHTML='O Dropbox ainda não está conectado. <button id="dbxCon">Conectar Dropbox</button>';
+    document.getElementById('dbxCon').onclick=()=>nuvem.dropbox.conectar();
+    return;
+  }
+  const quando=st.ultima_busca?new Date(st.ultima_busca):null;
+  modConta.innerHTML=`Dropbox conectado${st.conta_email?' ('+esc(st.conta_email)+')':''} · pasta ${esc(st.pasta)}`+
+    ` · última busca ${quando?`${p2(quando.getHours())}:${p2(quando.getMinutes())} de ${quando.getDate()}/${quando.getMonth()+1}`:'ainda não houve'}`+
+    ` · ${st.total_importadas} trazidas até hoje`+
+    (st.ultimo_erro?` · <span class="err" title="${esc(st.ultimo_erro)}">o último envio teve erro</span>`:'')+
+    ` <button id="dbxBuscar">Buscar agora</button> <button id="dbxSair">Desconectar</button>`;
+  document.getElementById('dbxBuscar').onclick=async ev=>{
+    ev.target.disabled=true; ev.target.textContent='buscando…';
+    try{
+      const r=await nuvem.dropbox.buscarAgora();
+      const n=(r.resultados||[]).reduce((a,x)=>a+(x.importadas||0),0);
+      showToast(n?`${n} foto(s) nova(s) chegaram.`:'Nenhuma foto nova no Dropbox.',[]);
+    }catch(err){ showToast('A busca falhou: '+esc(err.message),[]); }
+    await carregarMod();
+  };
+  document.getElementById('dbxSair').onclick=async()=>{
+    if(!confirm('Desconectar o Dropbox? As fotos já trazidas continuam aqui.')) return;
+    await nuvem.dropbox.desconectar(); pintarContaDropbox();
+  };
+}
+
+async function carregarMod(){
+  modGrid.innerHTML='<div class="modVazio">carregando…</div>';
+  pintarContaDropbox();
+  try{ MOD.fotos=await nuvem.moderacao.listar(MOD.aba); }
+  catch(err){ console.error(err); modGrid.innerHTML='<div class="modVazio">Não consegui ler a fila.</div>'; return; }
+  MOD.sel.clear();
+  if(MOD.fotos.length){
+    const de=document.getElementById('modDe'), ate=document.getElementById('modAte');
+    if(!de.value) de.value=dia(MOD.fotos[0].ts_ms);
+    if(!ate.value) ate.value=dia(MOD.fotos[MOD.fotos.length-1].ts_ms);
+  }
+  pintarMod(); pintarContadorMod();
+}
+
+function pintarMod(){
+  document.getElementById('modTabP').classList.toggle('on',MOD.aba==='pendente');
+  document.getElementById('modTabR').classList.toggle('on',MOD.aba==='recusada');
+  document.getElementById('modBar').style.display=MOD.aba==='pendente'?'':'none';
+  document.getElementById('modSelN').textContent=
+    MOD.sel.size?`${MOD.sel.size} selecionada(s)`:'toque nas fotos para selecionar';
+  if(!MOD.fotos.length){
+    modGrid.innerHTML=`<div class="modVazio">${MOD.aba==='pendente'
+      ?'Nenhuma foto esperando.<br>As fotos novas do iPhone aparecem aqui sozinhas, em até 15 minutos depois de chegarem ao Dropbox.'
+      :'Nenhuma foto recusada.'}</div>`;
+    return;
+  }
+  const grupos=new Map();
+  for(const f of MOD.fotos){ const k=dia(f.ts_ms); if(!grupos.has(k)) grupos.set(k,[]); grupos.get(k).push(f); }
+  let h='';
+  for(const [k,fs] of grupos){
+    h+=`<div class="modDia"><b>${diaBonito(k)}</b> ${fs.length} foto(s)`+
+      (MOD.aba==='pendente'?` <button data-dia-apr="${k}">aprovar o dia</button> <button data-dia-rec="${k}">recusar o dia</button>`:'')+
+      `</div><div class="modFotos">`;
+    for(const f of fs){
+      const d=new Date(f.ts_ms);
+      h+=`<div class="modFoto${MOD.sel.has(f.id)?' sel':''}" data-id="${f.id}" title="${esc(f.nome)} · data: ${esc(f.ts_fonte||'')}">`+
+        `<img loading="lazy" src="${f.miniUrl||''}" alt="">`+
+        `<span class="hora">${p2(d.getHours())}:${p2(d.getMinutes())}</span>`+
+        (f.caminho_grande?`<button class="ver" data-ver="${f.id}" title="ver maior">⤢</button>`:'')+`</div>`;
+    }
+    h+='</div>';
+  }
+  modGrid.innerHTML=h;
+}
+
+modGrid.onclick=async ev=>{
+  const ver=ev.target.closest('[data-ver]');
+  if(ver){
+    ev.stopPropagation();
+    const f=MOD.fotos.find(x=>x.id===ver.dataset.ver);
+    const u=f&&await nuvem.moderacao.urlGrande(f);
+    if(u){ modVer.querySelector('img').src=u; modVer.classList.add('open'); }
+    return;
+  }
+  const da=ev.target.closest('[data-dia-apr]'), dr=ev.target.closest('[data-dia-rec]');
+  if(da) return aprovarFotos(MOD.fotos.filter(f=>dia(f.ts_ms)===da.dataset.diaApr));
+  if(dr) return recusarFotos(MOD.fotos.filter(f=>dia(f.ts_ms)===dr.dataset.diaRec));
+  const tile=ev.target.closest('.modFoto');
+  if(tile&&MOD.aba==='pendente'){
+    const id=tile.dataset.id;
+    MOD.sel.has(id)?MOD.sel.delete(id):MOD.sel.add(id);
+    tile.classList.toggle('sel',MOD.sel.has(id));
+    document.getElementById('modSelN').textContent=
+      MOD.sel.size?`${MOD.sel.size} selecionada(s)`:'toque nas fotos para selecionar';
+  }
+};
+modVer.onclick=()=>{ modVer.classList.remove('open'); modVer.querySelector('img').src=''; };
+
+function topicoFotos(){
+  let t=TOPICS.find(x=>x.name.trim().toLowerCase()==='fotos');
+  if(!t){ t={id:uid(),name:'Fotos',color:PALETTE[TOPICS.length%PALETTE.length]}; TOPICS.push(t); buildChips(); }
+  return t;
+}
+
+async function aprovarFotos(lista){
+  lista=lista.filter(f=>f.caminho_grande);
+  if(!lista.length||MOD.ocupado) return;
+  if(BLOQUEADO){ showToast('Não gravo nada: a leitura da nuvem falhou. Recarregue a página.',[]); return; }
+  if(lista.length>20&&!confirm(`Aprovar ${lista.length} fotos?`)) return;
+  MOD.ocupado=true;
+  const topico=topicoFotos(); state.off.delete(topico.id);
+  let ok=0, falhas=0;
+  for(const f of lista){
+    showToast(`Aprovando… ${ok+falhas+1}/${lista.length}`,[]);
+    try{
+      const arq=await nuvem.moderacao.arquivoParaAprovar(f);
+      const att=await makeAtt(arq);
+      EVENTS.push(criarEvento({ topic:topico.id, title:f.nome.replace(/\.[^.]+$/,''),
+        t0:Math.round(f.ts_ms), status:'done', kind:'foto', att:[att] }));
+      await nuvem.moderacao.decidir([f],'aprovada');
+      ok++;
+    }catch(err){ console.error('não aprovou',f.nome,err); falhas++; }
+  }
+  MOD.ocupado=false;
+  render(); renderList(); scheduleSave();
+  showToast(`${ok} foto(s) foram para a linha`+(falhas?` · ${falhas} falharam (pode ser o limite de 1 GB)`:''),[]);
+  await carregarMod();
+}
+
+async function recusarFotos(lista){
+  if(!lista.length||MOD.ocupado) return;
+  if(!confirm(`Recusar ${lista.length} foto(s)? Fica só uma miniatura, na aba Recusadas.`)) return;
+  MOD.ocupado=true;
+  try{ await nuvem.moderacao.decidir(lista,'recusada'); showToast(`${lista.length} recusada(s).`,[]); }
+  catch(err){ console.error(err); showToast('Não consegui recusar: '+esc(err.message),[]); }
+  MOD.ocupado=false;
+  await carregarMod();
+}
+
+const selecionadas=()=>MOD.fotos.filter(f=>MOD.sel.has(f.id));
+document.getElementById('modAprSel').onclick=()=>aprovarFotos(selecionadas());
+document.getElementById('modRecSel').onclick=()=>recusarFotos(selecionadas());
+document.getElementById('modAprTodas').onclick=()=>aprovarFotos(MOD.fotos);
+document.getElementById('modAprPer').onclick=()=>{
+  const de=document.getElementById('modDe').value, ate=document.getElementById('modAte').value;
+  if(!de||!ate) return showToast('Escolha as duas datas do período.',[]);
+  aprovarFotos(MOD.fotos.filter(f=>{ const k=dia(f.ts_ms); return k>=de&&k<=ate; }));
+};
+document.getElementById('modTabP').onclick=()=>{ MOD.aba='pendente'; carregarMod(); };
+document.getElementById('modTabR').onclick=()=>{ MOD.aba='recusada'; carregarMod(); };
+document.getElementById('modFechar').onclick=()=>modWrap.classList.remove('open');
+btnMod.onclick=()=>{ modWrap.classList.add('open'); carregarMod(); };
+
 // ---------- BOOT ----------
 (async function boot(){
   setSaved('abrindo…','busy');
@@ -2210,6 +2447,17 @@ document.getElementById('loginEmail').onkeydown=ev=>{
   } else setSaved('salvo');
 
   collectGarbage().catch(console.error);
+
+  if(MODO==='nuvem'){
+    // Voltando da autorização do Dropbox: conclui a conexão e abre a fila.
+    try{
+      const r=await nuvem.dropbox.concluirSeVoltando();
+      if(r){ showToast('Dropbox conectado'+(r.conta_email?` (${esc(r.conta_email)})`:'')+'. As fotos novas vão chegar sozinhas.',[]);
+             modWrap.classList.add('open'); carregarMod(); }
+    }catch(err){ console.error(err); showToast('Não consegui conectar o Dropbox: '+esc(err.message),[]); }
+    pintarContadorMod();
+    setInterval(pintarContadorMod, 5*60*1000);
+  }
   refreshStorageLbl();
   try{ if(navigator.storage&&navigator.storage.persist) await navigator.storage.persist(); }catch{}
   setInterval(()=>{ if(state.follow||state.msPerPx<20000) render(); },1000/30);

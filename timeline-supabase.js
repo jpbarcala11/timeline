@@ -462,3 +462,126 @@ export async function resolverUrls(events) {
   }
   await Promise.all(jobs);
 }
+
+// ============================================================================
+// Fotos automáticas pelo Dropbox + fila de moderação
+// ============================================================================
+// O iPhone manda as fotos para o Dropbox; a função `dropbox` (Supabase) busca
+// de 15 em 15 minutos, guarda uma versão reduzida e põe em foto_pendente.
+// Aqui ficam: conectar a conta, ler a fila, aprovar e recusar.
+
+// Chave pública do app do Dropbox (não é segredo: o PKCE dispensa o App secret).
+export const DROPBOX_APP_KEY = '';
+const DROPBOX_REDIRECT = location.hostname === 'jpbarcala11.github.io'
+  ? 'https://jpbarcala11.github.io/timeline/'
+  : location.origin + location.pathname;
+
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function chamarFuncao(corpo) {
+  const { data, error } = await sb.functions.invoke('dropbox', { body: corpo });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).erro || msg; } catch { /* corpo sem json */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+export const dropbox = {
+  configurado: () => !!DROPBOX_APP_KEY,
+
+  // Passo 1: manda o usuário para o Dropbox autorizar.
+  async conectar() {
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    const state = b64url(crypto.getRandomValues(new Uint8Array(12)));
+    sessionStorage.setItem('dropbox_pkce', JSON.stringify({ verifier, state }));
+    const q = new URLSearchParams({
+      client_id: DROPBOX_APP_KEY, response_type: 'code', redirect_uri: DROPBOX_REDIRECT,
+      code_challenge: challenge, code_challenge_method: 'S256',
+      token_access_type: 'offline', state,
+    });
+    location.href = 'https://www.dropbox.com/oauth2/authorize?' + q;
+  },
+
+  // Passo 2: na volta, troca o código pelo acesso permanente (lá na função).
+  // Devolve null se esta página não é a volta do Dropbox.
+  async concluirSeVoltando() {
+    const p = new URLSearchParams(location.search);
+    const salvo = JSON.parse(sessionStorage.getItem('dropbox_pkce') || 'null');
+    if (!salvo || p.get('state') !== salvo.state) return null;
+    sessionStorage.removeItem('dropbox_pkce');
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (p.get('error')) throw new Error('Autorização cancelada no Dropbox.');
+    return chamarFuncao({
+      acao: 'conectar', code: p.get('code'), verifier: salvo.verifier,
+      redirect_uri: DROPBOX_REDIRECT, app_key: DROPBOX_APP_KEY,
+    });
+  },
+
+  async status() {
+    const { data, error } = await sb.from('dropbox_conexao')
+      .select('pasta, conta_email, ultima_busca, ultimo_erro, total_importadas').maybeSingle();
+    if (error) throw error;
+    return data;
+  },
+
+  buscarAgora: () => chamarFuncao({ acao: 'buscar' }),
+
+  async desconectar() {
+    const u = await auth.user();
+    const { error } = await sb.from('dropbox_conexao').delete().eq('owner_id', u.id);
+    if (error) throw error;
+  },
+};
+
+const LADO_APROVADA = 1600;   // lado maior da foto que vai para a linha
+
+export const moderacao = {
+  async listar(estado = 'pendente') {
+    const { data, error } = await sb.from('foto_pendente')
+      .select('id, nome, ts_ms, ts_fonte, caminho_grande, caminho_mini, largura, altura, estado')
+      .eq('estado', estado).order('ts_ms', { ascending: true }).limit(2000);
+    if (error) throw error;
+    await Promise.all(data.map(async f => { f.miniUrl = await urlDe(BUCKET_MINIATURAS, f.caminho_mini); }));
+    return data;
+  },
+
+  async contar() {
+    const { count, error } = await sb.from('foto_pendente')
+      .select('id', { count: 'exact', head: true }).eq('estado', 'pendente');
+    if (error) throw error;
+    return count || 0;
+  },
+
+  urlGrande: f => urlDe(BUCKET_ORIGINAIS, f.caminho_grande),
+
+  // Baixa a versão da fila e entrega um File de até 1600 px, pronto para
+  // seguir o mesmo caminho de uma foto arrastada (makeAtt no index.html).
+  async arquivoParaAprovar(f) {
+    const { data: blob, error } = await sb.storage.from(BUCKET_ORIGINAIS).download(f.caminho_grande);
+    if (error) throw error;
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, LADO_APROVADA / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const out = await new Promise(r => c.toBlob(r, 'image/webp', 0.82));
+    const nome = f.nome.replace(/\.[^.]+$/, '') + '.webp';
+    return new File([out || blob], nome, { type: out ? 'image/webp' : 'image/jpeg', lastModified: f.ts_ms });
+  },
+
+  // Depois de aprovada ou recusada, a versão grande da fila sai do Storage.
+  // A miniatura de 256 px fica: é o registro de que a foto existiu.
+  async decidir(fotos, estado) {
+    const caminhos = fotos.map(f => f.caminho_grande).filter(Boolean);
+    if (caminhos.length) await sb.storage.from(BUCKET_ORIGINAIS).remove(caminhos);
+    const { error } = await sb.from('foto_pendente')
+      .update({ estado, caminho_grande: null, decidido_em: new Date().toISOString() })
+      .in('id', fotos.map(f => f.id));
+    if (error) throw error;
+  },
+};
