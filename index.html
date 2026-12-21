@@ -245,6 +245,11 @@
   .del{color:var(--steel);font-size:10.5px;cursor:pointer;text-decoration:underline;
     text-decoration-color:var(--ember);text-underline-offset:2px;margin-top:10px;display:inline-block}
   .del:hover{color:var(--ember)}
+  .efoot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+  .efoot .del{margin-top:0}
+  .esave{background:var(--graphite);color:var(--white);border:1px solid var(--graphite);
+    padding:5px 16px;font-size:12px;cursor:pointer}
+  .esave:hover{background:#000}
 
   /* ---- janela do item, ancorada no marcador ---- */
   .popover{position:fixed;z-index:40;width:min(340px,calc(100vw - 16px));overflow:visible}
@@ -1438,6 +1443,7 @@ function toLocalInput(t){
   return d.toISOString().slice(0,19);
 }
 function renderList(){
+  commitEditor(); editorCommit=null;
   const now=Date.now();
   const proj=state.view==='projetos';
   const f=state.filtro;
@@ -1537,7 +1543,10 @@ function buildEditor(e){
       <button id="eLinkOk" style="flex:none">ok</button>
     </div>
     <div class="ehint">Arraste arquivos aqui, cole uma imagem (Ctrl+V) ou use os botões.</div>
-    <span class="del" id="eDel">excluir item</span>`;
+    <div class="efoot">
+      <span class="del" id="eDel">excluir item</span>
+      <button class="esave" id="eSave" title="Grava e fecha (Enter no título também)">Salvar</button>
+    </div>`;
 
   const $=s=>box.querySelector(s);
   const itemEl=()=>listEl.querySelector(`.item[data-id="${e.id}"]`);
@@ -1563,9 +1572,21 @@ function buildEditor(e){
   $('#eKind').oninput=ev=>{ e.kind=ev.target.value; scheduleSave(); };
   $('#eDesc').oninput=ev=>{ e.desc=ev.target.value; scheduleSave(); };
   $('#eStatus').onchange=ev=>{ e.status=ev.target.value; touch(); };
-  $('#eStart').onchange=ev=>{ if(ev.target.value){ e.t0=D(ev.target.value); touch(); } };
-  $('#eEnd').onchange=ev=>{
-    e.t1=ev.target.value?D(ev.target.value):null;
+  // Datas: gravam a cada mudança (input, change, blur) e também quando a janela
+  // fecha — antes, se a janela sumisse antes do "change" do campo, a data se perdia.
+  const commitStart=()=>{
+    const el=$('#eStart'); if(!el||!el.value||el.validity.badInput) return;
+    const t=D(el.value); if(t===e.t0) return;
+    e.t0=t;
+    // marcador foi para fora da tela: a linha vai atrás, senão a janela some
+    if(popEl&&popId===e.id){ const mx=t2x(e.t0);
+      if(mx<0||mx>W()){ state.center=e.t0; state.follow=false; syncFollow(); } }
+    touch();
+  };
+  const commitEnd=()=>{
+    const el=$('#eEnd'); if(!el||el.validity.badInput) return;
+    const t=el.value?D(el.value):null; if(t===e.t1) return;
+    e.t1=t;
     // item de projeto: a data de entrega escolhida à mão vira a previsão
     if(ehItem(e)&&e.t1&&e.t1>e.t0){
       e.estimativaMin=Math.max(1,Math.round((e.t1-e.t0)/DAY))*480;
@@ -1574,8 +1595,26 @@ function buildEditor(e){
         sel.insertAdjacentHTML('beforeend',`<option value="${e.estimativaMin}">${fmtEstim(e.estimativaMin)}</option>`);
       if(sel) sel.value=String(e.estimativaMin);
     }
-    touch(); renderList();
+    // Não refaz a lista: refazer destrói o editor com o calendário ainda
+    // aberto, e a janela some no meio da escolha da data.
+    touch();
   };
+  for(const [id,fn] of [['#eStart',commitStart],['#eEnd',commitEnd]])
+    for(const k of ['input','change','blur']) $(id).addEventListener(k,fn);
+  // Grava tudo o que está nos campos agora (texto e datas)
+  const commitAll=()=>{
+    const ti=$('#eTitle').value; if(ti!==e.title){ e.title=ti; touch(); }
+    e.kind=$('#eKind').value; e.desc=$('#eDesc').value;
+    commitStart(); commitEnd();
+  };
+  editorCommit=commitAll;
+  const salvar=()=>{
+    commitAll(); editorCommit=null;
+    clearTimeout(saveTimer); saveNow();
+    state.selected=null; closePopover(); render(); renderList();
+  };
+  $('#eSave').onclick=salvar;
+  $('#eTitle').addEventListener('keydown',ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); salvar(); } });
   $('#eTopic').onchange=ev=>{
     if(ev.target.value==='__new'){
       const name=prompt('Nome do novo assunto:');
@@ -1693,7 +1732,13 @@ async function makeAtt(f){
 
 // ---------- JANELA DO ITEM (ancorada no marcador) ----------
 let popEl=null, popId=null;
-function closePopover(){ if(popEl){ popEl.remove(); popEl=null; popId=null; } }
+// Editor aberto grava o que está nos campos antes de ser destruído
+let editorCommit=null, commitando=false;
+function commitEditor(){
+  if(!editorCommit||commitando) return;
+  commitando=true; try{ editorCommit(); }finally{ commitando=false; }
+}
+function closePopover(){ if(popEl){ commitEditor(); editorCommit=null; popEl.remove(); popEl=null; popId=null; } }
 function openPopover(e){
   closePopover();
   popEl=document.createElement('div');
