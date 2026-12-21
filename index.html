@@ -1123,17 +1123,25 @@ function laneHtml(ids,li,n,w,now){
     const x0=t2x(e.t0);
     if(e.t1&&(t2x(e.t1)-x0)>5){ items.push({type:'ev',e}); continue; }
     const k=per.ini(e.t0);
-    let g=porPeriodo.get(k);
-    if(!g){ g={k,evs:[]}; porPeriodo.set(k,g); items.push({type:'grupo',g}); }
+    // O período que contém o AGORA se divide em dois grupos, passado e futuro,
+    // para nenhum grupo atravessar o presente.
+    const lado=(k<=now&&now<per.prox(k))?(e.t0<=now?'p':'f'):'';
+    const chave=k+lado;
+    let g=porPeriodo.get(chave);
+    if(!g){ g={k,lado,evs:[]}; porPeriodo.set(chave,g); items.push({type:'grupo',g}); }
     g.evs.push(e);
   }
   for(let i=0;i<items.length;i++){
     const it=items[i]; if(it.type!=='grupo') continue;
-    const {k,evs}=it.g;
+    const {k,lado,evs}=it.g;
     if(evs.length===1){ items[i]={type:'ev',e:evs[0]}; continue; }
     const fim=per.prox(k);
-    items[i]={type:'cluster',ids:evs.map(e=>e.id),n:evs.length,b0:k,b1:fim,
-      x:t2x(k+(fim-k)/2),nome:per.nome(k)};
+    // Grupo inteiro de um lado do AGORA: no meio do período. Grupo do período
+    // que contém o AGORA: na média dos seus itens, que fica do lado certo.
+    const t=lado?evs.reduce((s,e)=>s+e.t0,0)/evs.length:k+(fim-k)/2;
+    const b0=lado==='f'?now:k, b1=lado==='p'?now:fim;
+    items[i]={type:'cluster',ids:evs.map(e=>e.id),n:evs.length,b0,b1,
+      x:t2x(t),nome:per.nome(k)};
   }
   items.sort((a,b)=>(a.type==='cluster'?a.x:t2x(a.e.t0))-(b.type==='cluster'?b.x:t2x(b.e.t0)));
 
