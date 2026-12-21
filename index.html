@@ -2607,6 +2607,23 @@ document.getElementById('modChecar').onclick=async ev=>{
   // a cada quadro trocava os cards por cópias no meio do clique, e o clique
   // caía no vazio: era por isso que clicar num item, com zoom de minutos,
   // não fazia nada.
+  if(MODO==='nuvem'){
+    // Renova os links das fotos antes de vencerem. Só pede ao Supabase os que
+    // já passaram da metade da validade; o resto sai do cache, sem custo.
+    let renovando=false;
+    const renovarUrls=async()=>{
+      if(renovando) return; renovando=true;
+      try{
+        await nuvem.resolverUrls(EVENTS); render();
+        const ae=document.activeElement;   // não refaz a lista no meio da digitação
+        if(!(listEl.contains(ae)&&ae.matches('input,textarea,select'))) renderList();
+      }
+      catch(err){ console.error(err); }
+      finally{ renovando=false; }
+    };
+    setInterval(renovarUrls, 15*60*1000);
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) renovarUrls(); });
+  }
   setInterval(()=>{
     if(botaoApertado) return;
     if(state.follow) render();

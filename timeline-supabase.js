@@ -154,7 +154,12 @@ export async function enviarArquivo(file, userId) {
 
 // URLs assinadas: os buckets são privados, então nada é servido publicamente.
 const cacheUrl = new Map();
-export async function urlDe(bucket, caminho, segundos = 3600) {
+// Os links valem 12 h, mas o cache só os reaproveita por metade disso. Assim,
+// quando renovarUrls roda (de 15 em 15 min e ao voltar para a aba), troca os
+// links com folga, antes de vencerem. Antes eles valiam 1 h e nunca eram
+// renovados: com a aba aberta mais de uma hora, todas as fotos quebravam.
+const VALIDADE_URL = 12 * 3600;
+export async function urlDe(bucket, caminho, segundos = VALIDADE_URL) {
   if (!caminho) return null;
   const chave = bucket + '|' + caminho;
   const agora = Date.now();
@@ -162,7 +167,7 @@ export async function urlDe(bucket, caminho, segundos = 3600) {
   if (hit && hit.exp > agora) return hit.url;
   const { data, error } = await sb.storage.from(bucket).createSignedUrl(caminho, segundos);
   if (error) return null;
-  cacheUrl.set(chave, { url: data.signedUrl, exp: agora + (segundos - 60) * 1000 });
+  cacheUrl.set(chave, { url: data.signedUrl, exp: agora + segundos * 500 });
   return data.signedUrl;
 }
 
@@ -476,9 +481,9 @@ export async function resolverUrls(events) {
   for (const e of events) for (const a of e.att || []) {
     if (a.type === 'link') continue;
     if (a._thumb) quer(BUCKET_MINIATURAS, a._thumb, u => { if (u) a.thumbUrl = u; });
-    if (a._ref)   quer(BUCKET_ORIGINAIS, a._ref, u => { if (u) a.url = u; else a.missing = true; });
+    if (a._ref)   quer(BUCKET_ORIGINAIS, a._ref, u => { if (u) { a.url = u; a.missing = false; } else a.missing = true; });
   }
-  const segundos = 3600, agora = Date.now(), jobs = [];
+  const segundos = VALIDADE_URL, agora = Date.now(), jobs = [];
   for (const [bucket, m] of Object.entries(pedidos)) {
     const faltam = [];
     for (const [caminho, fns] of m) {
@@ -492,7 +497,7 @@ export async function resolverUrls(events) {
         if (!error) for (const d of data || []) if (d.signedUrl && !d.error) porCaminho.set(d.path, d.signedUrl);
         for (const caminho of lote) {
           const u = porCaminho.get(caminho) || null;
-          if (u) cacheUrl.set(bucket + '|' + caminho, { url: u, exp: agora + (segundos - 60) * 1000 });
+          if (u) cacheUrl.set(bucket + '|' + caminho, { url: u, exp: agora + segundos * 500 });
           m.get(caminho).forEach(f => f(u));
         }
       }));
