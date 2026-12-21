@@ -205,14 +205,27 @@ const linhaAnexo = (a, marcacaoId, uid) => {
 };
 
 // ------------------------------------------------------------------ leitura --
+// O Supabase entrega no máximo 1000 linhas por pedido. Sem isto, passando de
+// 1000 fotos, o app só via as 1000 mais antigas e o resto sumia da linha
+// (continuava salvo no banco). Busca de 1000 em 1000 até acabar.
+async function todasAsLinhas(consulta) {
+  const PAGINA = 1000, data = [];
+  for (let de = 0; ; de += PAGINA) {
+    const r = await consulta().range(de, de + PAGINA - 1);
+    if (r.error) return r;
+    data.push(...r.data);
+    if (r.data.length < PAGINA) return { data, error: null };
+  }
+}
+
 export async function pullDoc() {
   const user = await auth.user();
   if (!user) return null;
 
   const [tr, mc, ax, hi] = await Promise.all([
-    sb.from('trilha').select('*').order('ordem'),
-    sb.from('marcacao').select('*').order('ts_ms'),
-    sb.from('anexo').select('*'),
+    todasAsLinhas(() => sb.from('trilha').select('*').order('ordem').order('id')),
+    todasAsLinhas(() => sb.from('marcacao').select('*').order('ts_ms').order('id')),
+    todasAsLinhas(() => sb.from('anexo').select('*').order('id')),
     sb.from('historia').select('id,nome,eh_padrao,historia_trilha(trilha_id,lane,ordem)')
       .eq('eh_padrao', true).maybeSingle()
   ]);
@@ -452,13 +465,38 @@ export async function importarAnexos(doc, userId, aoProgredir) {
 
 // Resolve as URLs de exibição dos anexos guardados no Storage.
 export async function resolverUrls(events) {
-  const jobs = [];
+  // Pede as URLs em lotes de 500 por bucket, não uma por arquivo: com 2 mil
+  // fotos eram 4 mil pedidos ao abrir o app.
+  const pedidos = { [BUCKET_MINIATURAS]: new Map(), [BUCKET_ORIGINAIS]: new Map() };
+  const quer = (bucket, caminho, fn) => {
+    const m = pedidos[bucket];
+    if (!m.has(caminho)) m.set(caminho, []);
+    m.get(caminho).push(fn);
+  };
   for (const e of events) for (const a of e.att || []) {
     if (a.type === 'link') continue;
-    if (a._thumb) jobs.push(urlDe(BUCKET_MINIATURAS, a._thumb).then(u => { if (u) a.thumbUrl = u; }));
-    if (a._ref)   jobs.push(urlDe(BUCKET_ORIGINAIS, a._ref).then(u => {
-      if (u) a.url = u; else a.missing = true;
-    }));
+    if (a._thumb) quer(BUCKET_MINIATURAS, a._thumb, u => { if (u) a.thumbUrl = u; });
+    if (a._ref)   quer(BUCKET_ORIGINAIS, a._ref, u => { if (u) a.url = u; else a.missing = true; });
+  }
+  const segundos = 3600, agora = Date.now(), jobs = [];
+  for (const [bucket, m] of Object.entries(pedidos)) {
+    const faltam = [];
+    for (const [caminho, fns] of m) {
+      const hit = cacheUrl.get(bucket + '|' + caminho);
+      if (hit && hit.exp > agora) fns.forEach(f => f(hit.url)); else faltam.push(caminho);
+    }
+    for (let i = 0; i < faltam.length; i += 500) {
+      const lote = faltam.slice(i, i + 500);
+      jobs.push(sb.storage.from(bucket).createSignedUrls(lote, segundos).then(({ data, error }) => {
+        const porCaminho = new Map();
+        if (!error) for (const d of data || []) if (d.signedUrl && !d.error) porCaminho.set(d.path, d.signedUrl);
+        for (const caminho of lote) {
+          const u = porCaminho.get(caminho) || null;
+          if (u) cacheUrl.set(bucket + '|' + caminho, { url: u, exp: agora + (segundos - 60) * 1000 });
+          m.get(caminho).forEach(f => f(u));
+        }
+      }));
+    }
   }
   await Promise.all(jobs);
 }
