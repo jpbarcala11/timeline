@@ -1595,7 +1595,9 @@ function buildEditor(e){
         sel.insertAdjacentHTML('beforeend',`<option value="${e.estimativaMin}">${fmtEstim(e.estimativaMin)}</option>`);
       if(sel) sel.value=String(e.estimativaMin);
     }
-    touch(); if(state.editorIn==='list') renderList(); else refreshItem();
+    // Não refaz a lista: refazer destrói o editor com o calendário ainda
+    // aberto, e a janela some no meio da escolha da data.
+    touch();
   };
   for(const [id,fn] of [['#eStart',commitStart],['#eEnd',commitEnd]])
     for(const k of ['input','change','blur']) $(id).addEventListener(k,fn);
