@@ -223,6 +223,7 @@
   .editor label{display:block;font-size:9.5px;color:var(--steel);
     margin:9px 0 3px;text-transform:uppercase;letter-spacing:.6px}
   .editor textarea{resize:vertical;min-height:46px}
+  .edt{display:flex;flex-direction:column;gap:4px}
   .erow{display:flex;gap:7px}.erow>div{flex:1;min-width:0}
   .atts{display:flex;flex-wrap:wrap;gap:7px;margin-top:5px}
   .att{position:relative;width:62px;height:62px;border-radius:var(--r-card);overflow:hidden;
@@ -1605,8 +1606,12 @@ function buildEditor(e){
       </select></div>
     </div>
     <div class="erow">
-      <div><label>Início</label><input id="eStart" type="datetime-local" step="1" value="${toLocalInput(e.t0)}"></div>
-      <div><label>Fim (opcional)</label><input id="eEnd" type="datetime-local" step="1" value="${toLocalInput(e.t1)}"></div>
+      <div><label>Início</label><div class="edt">
+        <input id="eStartD" type="date" value="${toLocalInput(e.t0).slice(0,10)}">
+        <input id="eStartT" type="time" step="1" value="${toLocalInput(e.t0).slice(11)}"></div></div>
+      <div><label>Fim (opcional)</label><div class="edt">
+        <input id="eEndD" type="date" value="${toLocalInput(e.t1).slice(0,10)}">
+        <input id="eEndT" type="time" step="1" value="${toLocalInput(e.t1).slice(11)}" placeholder="hora"></div></div>
     </div>
     ${ehItem(e)?`
     <div class="erow">
@@ -1665,9 +1670,20 @@ function buildEditor(e){
   $('#eStatus').onchange=ev=>{ e.status=ev.target.value; touch(); };
   // Datas: gravam a cada mudança (input, change, blur) e também quando a janela
   // fecha — antes, se a janela sumisse antes do "change" do campo, a data se perdia.
+  // Data e hora em campos separados: só a data já basta para gravar. Com um
+  // campo único de data+hora, o navegador não entregava nada enquanto a hora
+  // estivesse vazia, e o fim escolhido no calendário se perdia.
+  const lerDataHora=(dId,tId,horaPadrao)=>{
+    const d=$(dId), h=$(tId);
+    if(d.validity.badInput) return undefined;      // digitação pela metade
+    if(!d.value) return null;
+    if(!h.value) h.value=horaPadrao;               // mostra a hora que foi usada
+    const hh=h.value.length===5?h.value+':00':h.value;
+    return D(d.value+'T'+hh);
+  };
   const commitStart=()=>{
-    const el=$('#eStart'); if(!el||!el.value||el.validity.badInput) return;
-    const t=D(el.value); if(t===e.t0) return;
+    const t=lerDataHora('#eStartD','#eStartT',toLocalInput(e.t0).slice(11));
+    if(t==null||t===e.t0) return;
     e.t0=t;
     // marcador foi para fora da tela: a linha vai atrás, senão a janela some
     if(popEl&&popId===e.id){ const mx=t2x(e.t0);
@@ -1675,8 +1691,9 @@ function buildEditor(e){
     touch();
   };
   const commitEnd=()=>{
-    const el=$('#eEnd'); if(!el||el.validity.badInput) return;
-    const t=el.value?D(el.value):null; if(t===e.t1) return;
+    // sem hora no fim: usa a do fim anterior, ou a do início
+    const t=lerDataHora('#eEndD','#eEndT',toLocalInput(e.t1??e.t0).slice(11));
+    if(t===undefined||t===e.t1) return;
     e.t1=t;
     // item de projeto: a data de entrega escolhida à mão vira a previsão
     if(ehItem(e)&&e.t1&&e.t1>e.t0){
@@ -1690,7 +1707,7 @@ function buildEditor(e){
     // aberto, e a janela some no meio da escolha da data.
     touch();
   };
-  for(const [id,fn] of [['#eStart',commitStart],['#eEnd',commitEnd]])
+  for(const [id,fn] of [['#eStartD',commitStart],['#eStartT',commitStart],['#eEndD',commitEnd],['#eEndT',commitEnd]])
     for(const k of ['input','change','blur']) $(id).addEventListener(k,fn);
   // Grava tudo o que está nos campos agora (texto e datas)
   const commitAll=()=>{
