@@ -26,7 +26,7 @@
 <div id="resumo"></div>
 
 <script type="module">
-import { normalizeDoc } from './timeline-supabase.js';
+import { normalizeDoc, linhaMarcacao, lerMetadados } from './timeline-supabase.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let passou = 0, falhou = 0;
@@ -102,6 +102,15 @@ teste('uuid que já era uuid não é trocado', ()=>{
   eq(d.events[0].id, '11111111-2222-4333-8444-555555555555', 'id preservado');
   eq(d.events[1].pai, '11111111-2222-4333-8444-555555555555', 'pai preservado');
 }, 'Dado que já veio do banco não pode ganhar id novo a cada save — viraria um clone por gravação.');
+
+teste('cor de destaque vai e volta do banco', ()=>{
+  const d0 = docBase(); d0.events[0].cor = '#3b6fd4'; d0.events[0].meta = { outro: 1 };
+  const [e, , comum] = normalizeDoc(d0, 'semente').events;
+  const linha = linhaMarcacao(e, 'uid');
+  eq(linha.metadados, { outro: 1, cor: '#3b6fd4' }, 'metadados gravados');
+  eq(lerMetadados(linha.metadados), { cor: '#3b6fd4', meta: { outro: 1 } }, 'metadados lidos');
+  eq(linhaMarcacao(comum, 'uid').metadados, {}, 'marcação sem destaque');
+}, 'A cor mora em metadados.cor; gravar não pode apagar as outras chaves.');
 
 const r = document.getElementById('resumo');
 r.className = falhou ? 'fail' : 'ok';

@@ -152,6 +152,10 @@
   .span{position:absolute;transform:translateY(-50%);height:8px;border-radius:4px;z-index:3;cursor:pointer;opacity:.9}
   .span.tent{opacity:.7;background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.55),rgba(255,255,255,.55) 4px,transparent 4px,transparent 8px)}
 
+  /* período em destaque, ou dentro/em volta de um: o fio branco separa as cores */
+  .span.sep{box-shadow:0 0 0 1px var(--white);opacity:1;z-index:4}
+  .span.sep.tent{opacity:.85}
+
   .card{position:absolute;transform:translateY(-50%);white-space:nowrap;font-size:11.5px;
     color:var(--steel);cursor:pointer;z-index:4;padding:2px 7px;border-radius:var(--r-card);
     background:rgba(255,255,255,.92);border:1px solid var(--mist);display:flex;align-items:center;gap:5px}
@@ -159,6 +163,7 @@
   /* seleção pelo fundo Ivory, não pelo peso da fonte */
   .card.sel{border-color:var(--graphite);color:var(--graphite);font-weight:500;background:var(--ivory)}
   .card .t{font-variant-numeric:tabular-nums;color:var(--steel);font-size:10px}
+  .card.dest:not(.sel){background:color-mix(in srgb,var(--c) 12%,var(--white))}
   .card.tent{border-style:dashed;color:var(--slate)}
   .card .thumb{width:16px;height:16px;border-radius:3px;object-fit:cover;flex:none}
   .card .clip{font-size:9.5px;color:var(--slate)}
@@ -225,6 +230,21 @@
   .editor textarea{resize:vertical;min-height:46px}
   .edt{display:flex;flex-direction:column;gap:4px}
   .erow{display:flex;gap:7px}.erow>div{flex:1;min-width:0}
+  .cores{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+  .cores button{width:20px;height:20px;padding:0;border-radius:50%;border:2px solid var(--white);
+    background:var(--c);box-shadow:0 0 0 1px var(--mist)}
+  .cores button:hover{box-shadow:0 0 0 1px var(--steel)}
+  .cores button.on{box-shadow:0 0 0 1.5px var(--graphite)}
+  .cores button.assunto{width:auto;height:24px;padding:0 9px 0 7px;border:0;border-radius:var(--r-pill);
+    background:var(--white);display:flex;align-items:center;gap:5px;font-size:11px;color:var(--graphite)}
+  .cores button.assunto::before{content:'';width:10px;height:10px;border-radius:50%;background:var(--c)}
+  .cores .outra{position:relative;width:20px;height:20px;border-radius:50%;margin:0;cursor:pointer;
+    border:2px solid var(--white);box-shadow:0 0 0 1px var(--mist);
+    background:conic-gradient(#b3263a,#c9a227,#2f9e6e,#1f8fa8,#3b6fd4,#7b4fc9,#c63d7a,#b3263a)}
+  .cores .outra:hover{box-shadow:0 0 0 1px var(--steel)}
+  .cores .outra.on{box-shadow:0 0 0 1.5px var(--graphite);background:var(--c)}
+  .cores .outra:focus-within{outline:2px solid var(--ember);outline-offset:2px}
+  .editor .cores .outra input{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:0;border:0;cursor:pointer}
   .atts{display:flex;flex-wrap:wrap;gap:7px;margin-top:5px}
   .att{position:relative;width:62px;height:62px;border-radius:var(--r-card);overflow:hidden;
     background:var(--white);border:1px solid var(--mist);display:flex;flex-direction:column;
@@ -672,6 +692,10 @@ function criarEvento(d={}){
     t0: d.t0, t1: d.t1??null,
     status: d.status||'tentative', kind:d.kind||'', desc:d.desc||'',
     att: d.att||[],
+    // cor de destaque do período; null = cor do assunto. Só #rrggbb entra,
+    // porque vai direto para o style (e o .json importado vem de fora).
+    cor: /^#[0-9a-f]{6}$/i.test(d.cor||'')?d.cor.toLowerCase():null,
+    meta: d.meta||null,                    // outros metadados do banco, só de passagem
     pai:           d.pai??null,            // tarefa aponta para a história-mãe
     estadoItem:    d.estadoItem??null,     // backlog|planejado|andamento|entregue
     estimativaMin: d.estimativaMin??null,  // previsão de esforço em minutos
@@ -689,6 +713,10 @@ const DEFAULT_TOPICS=[
 ];
 /* tintas editoriais legíveis sobre papel claro; o Ember fica reservado ao AGORA */
 const PALETTE=['#2f4858','#6d4c7d','#3f7057','#816729','#8c3b46','#2b6f75','#4a5a8c','#7a5230'];
+/* cores de destaque: mais vivas que as dos assuntos, para se separarem delas.
+   Sem laranja, que é do AGORA. */
+const DESTAQUES=[['#c9a227','Ouro'],['#2f9e6e','Verde'],['#1f8fa8','Turquesa'],['#3b6fd4','Azul'],
+  ['#7b4fc9','Violeta'],['#c63d7a','Magenta'],['#b3263a','Carmim']];
 const D=s=>new Date(s).getTime();
 
 function demoDoc(){
@@ -804,6 +832,10 @@ function axisYOf(topicId){
   return laneBand(i,n).ay;
 }
 const topicOf=id=>TOPICS.find(t=>t.id===id)||TOPICS[0];
+// O destaque é do período: sem fim (ou com o fim apagado), vale a cor do assunto.
+const ehPeriodo=e=>e.t1!=null&&e.t1>e.t0;
+const destaqueDe=e=>ehPeriodo(e)?e.cor:null;
+const corDe=e=>destaqueDe(e)||topicOf(e.topic).color;
 const evById=id=>EVENTS.find(e=>e.id===id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmtSize=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(0)+' KB':b<1073741824?(b/1048576).toFixed(1)+' MB':(b/1073741824).toFixed(2)+' GB';
@@ -824,6 +856,7 @@ function serialize(){
       // Campos da visão de projetos. Esta lista é uma WHITELIST: campo que não
       // estiver aqui some no primeiro save, em silêncio — foi assim que as
       // primeiras 6 fotos se perderam (ver comentário logo abaixo).
+      cor:e.cor??null, meta:e.meta??null,
       pai:e.pai??null, estadoItem:e.estadoItem??null,
       estimativaMin:e.estimativaMin??null, responsavel:e.responsavel??null,
       entregueEm:e.entregueEm??null,
@@ -1201,6 +1234,26 @@ function syncDots(n){
   while(dotsEl.children.length>n) dotsEl.lastChild.remove();
 }
 
+// Períodos que se cruzam na mesma linha ficam um por cima do outro. Quando há
+// destaque no meio, o mais longo engrossa e vira moldura do mais curto: a cor
+// de dentro aparece inteira e o período de fora continua visível em volta dela.
+// Devolve, por id, quantas camadas cada período tem dentro de si (0 = nenhuma).
+// Sem nenhum destaque envolvido, o mapa volta vazio e o desenho é o de sempre.
+function camadas(periodos){
+  const niveis=new Map();
+  if(!periodos.some(destaqueDe)) return niveis;
+  const ps=periodos.slice().sort((a,b)=>(a.t1-a.t0)-(b.t1-b.t0)||b.t0-a.t0);
+  ps.forEach((e,i)=>{
+    for(let j=0;j<i;j++){
+      const d=ps[j];
+      if(d.t0>=e.t1||d.t1<=e.t0||!(destaqueDe(d)||destaqueDe(e))) continue;
+      if(!niveis.has(d.id)) niveis.set(d.id,0);
+      niveis.set(e.id,Math.max(niveis.get(e.id)||0,niveis.get(d.id)+1));
+    }
+  });
+  return niveis;
+}
+
 // desenha UMA linha. Com uma linha só, é exatamente o desenho da v0.6.
 function laneHtml(ids,li,n,w,now){
   const band=laneBand(li,n), ay=band.ay;
@@ -1242,6 +1295,12 @@ function laneHtml(ids,li,n,w,now){
   }
   items.sort((a,b)=>(a.type==='cluster'?a.x:t2x(a.e.t0))-(b.type==='cluster'?b.x:t2x(b.e.t0)));
 
+  // Conta também o que está fora da tela, para a barra não mudar de grossura
+  // enquanto a linha é arrastada.
+  const niveis=camadas(EVENTS.filter(e=>ehPeriodo(e)&&(e.t1-e.t0)/state.msPerPx>5
+    &&inLane.has(e.topic)&&naLinha(e)));
+  const barras=[];
+
   const rowsUp=[],rowsDn=[];
   const maxRows=Math.max(1,Math.floor((band.h/2-30)/ROW));
   let html='';
@@ -1253,7 +1312,7 @@ function laneHtml(ids,li,n,w,now){
   }
 
   for(const it of items){
-    const color=it.type==='ev'?topicOf(it.e.topic).color:'#828282';
+    const color=it.type==='ev'?corDe(it.e):'#828282';
     const x0=it.type==='ev'?t2x(it.e.t0):it.x;
     // Prefere a miniatura: desenhar um card de 16px baixando o original de 3 MB
     // é exatamente o que a regra da seção 4.1 existe para evitar.
@@ -1284,18 +1343,23 @@ function laneHtml(ids,li,n,w,now){
       continue;
     }
     const e=it.e,tent=e.status==='tentative'?' tent':'',sel=state.selected===e.id?' sel':'';
+    const dest=destaqueDe(e)?' dest':'';
     html+=`<div class="leader" style="left:${x0+(e.t1?1:0)}px;top:${Math.min(ay,ly)}px;height:${Math.abs(ly-ay)}px"></div>`;
     if(e.t1&&(t2x(e.t1)-x0)>5){
       const bw=t2x(e.t1)-x0;
-      html+=`<div class="span${tent}" data-id="${e.id}" style="left:${x0}px;width:${bw}px;top:${ay}px;background:${color}"></div>`;
-      html+=`<div class="card${tent}${sel}" data-id="${e.id}" style="left:${x0}px;top:${ly}px;border-left:3px solid ${color}">${label}</div>`;
+      const nv=niveis.get(e.id), sep=dest||nv!=null?' sep':'';
+      const alt=8+6*Math.min(nv||0,3);
+      barras.push({dur:e.t1-e.t0,html:`<div class="span${tent}${sep}" data-id="${e.id}" style="left:${x0}px;width:${bw}px;top:${ay}px;height:${alt}px;border-radius:${alt/2}px;background-color:${color}"></div>`});
+      html+=`<div class="card${tent}${sel}${dest}" data-id="${e.id}" style="left:${x0}px;top:${ly}px;--c:${color};border-left:3px solid ${color}">${label}</div>`;
     }else{
   html+=`<div class="node${tent}" data-id="${e.id}" style="left:${x0}px;top:${ay}px">
   <div class="dash" style="background:${color}"></div></div>`;
       html+=`<div class="card${tent}${sel}" data-id="${e.id}" style="left:${x0+8}px;top:${ly}px;border-left:3px solid ${color}">${label}</div>`;
     }
   }
-  return html;
+  // Do mais longo para o mais curto: o de dentro sempre por cima. Antes do
+  // resto, para marcações e cartões ficarem sobre as barras.
+  return barras.sort((a,b)=>b.dur-a.dur).map(b=>b.html).join('')+html;
 }
 
 // ---------- VISÃO DE PROJETOS ----------
@@ -1350,7 +1414,7 @@ function renderBoard(now){
       .filter(Boolean).join(' ');
     let h=`<div class="${cls}" data-id="${e.id}" title="${esc(e.title)} · ${
       e.estimativaMin?fmtEstim(e.estimativaMin):'sem previsão'}${atr?' · ATRASADO':''}"
-      style="left:${x0}px;width:${Math.max(7,x1-x0)}px;--c:${tp.color}"></div>`;
+      style="left:${x0}px;width:${Math.max(7,x1-x0)}px;--c:${corDe(e)}"></div>`;
     if(atr){
       const xn=t2x(now);
       h+=`<div class="brastro" style="left:${x1}px;width:${Math.max(2,xn-x1)}px"></div>`;
@@ -1568,7 +1632,7 @@ function renderList(){
     // Na visão de projetos o divisor AGORA engana: item de backlog tem data
     // provisória, então ele cairia num lado qualquer da linha sem querer dizer nada.
     if(!proj&&!dividerDone&&e.t0>now){ listEl.insertAdjacentHTML('beforeend','<div class="divider">AGORA</div>'); dividerDone=true; }
-    const c=topicOf(e.topic).color, past=e.t0<now?' past':'', tent=e.status==='tentative'?' tent':'';
+    const c=corDe(e), past=e.t0<now?' past':'', tent=e.status==='tentative'?' tent':'';
     const sel=state.selected===e.id?' sel':'';
     const when=noBacklog(e)?'sem data — no backlog'
       :e.t1?`${fmtFull(e.t0)} → ${fmtFull(e.t1)}`:fmtFull(e.t0);
@@ -1613,6 +1677,7 @@ function buildEditor(e){
         <input id="eEndD" type="date" value="${toLocalInput(e.t1).slice(0,10)}">
         <input id="eEndT" type="time" step="1" value="${toLocalInput(e.t1).slice(11)}" placeholder="hora"></div></div>
     </div>
+    <div id="eCorBox"><label>Cor de destaque</label><div class="cores" id="eCores"></div></div>
     ${ehItem(e)?`
     <div class="erow">
       <div><label>Estado do item</label><select id="eEstadoItem">${
@@ -1655,14 +1720,38 @@ function buildEditor(e){
       el.querySelector('.ttl').after(clip);} clip.textContent='📎'+e.att.length; }
     else if(clip) clip.remove();
     el.classList.toggle('tent',e.status==='tentative');
-    const c=topicOf(e.topic).color; el.style.color=c; el.querySelector('.bul').style.background=c;
+    const c=corDe(e); el.style.color=c; el.querySelector('.bul').style.background=c;
     if(popEl&&popId===e.id){
       const t=popEl.querySelector('.pop-t'); if(t) t.textContent=e.title;
       const d=popEl.querySelector('.pop-dot'); if(d) d.style.background=c;
       const w=popEl.querySelector('.pop-when'); if(w) w.textContent=fmtShort(e.t0);
     }
   };
-  const touch=()=>{ render(); refreshItem(); scheduleSave(); };
+  // ----- cor de destaque: só para quem tem início e fim -----
+  const cores=$('#eCores');
+  cores.innerHTML=`<button type="button" class="assunto" data-cor="" title="Sem destaque: usa a cor do assunto">do assunto</button>`+
+    DESTAQUES.map(([c,n])=>`<button type="button" data-cor="${c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')+
+    `<span class="outra" title="Outra cor…"><input type="color" aria-label="Outra cor"></span>`;
+  const outra=cores.querySelector('.outra'), outraInp=outra.querySelector('input');
+  const pintarCores=()=>{
+    $('#eCorBox').style.display=ehPeriodo(e)?'':'none';
+    cores.querySelector('.assunto').style.setProperty('--c',topicOf(e.topic).color);
+    for(const b of cores.querySelectorAll('button')){
+      const on=b.dataset.cor===(e.cor||'');
+      b.classList.toggle('on',on); b.setAttribute('aria-pressed',String(on));
+    }
+    const propria=!!e.cor&&!DESTAQUES.some(([c])=>c===e.cor);
+    outra.classList.toggle('on',propria);
+    outra.style.setProperty('--c',e.cor||'');
+    outraInp.value=e.cor||topicOf(e.topic).color;
+  };
+  const touch=()=>{ render(); refreshItem(); pintarCores(); scheduleSave(); };
+  cores.onclick=ev=>{
+    const b=ev.target.closest('button'); if(!b) return;
+    e.cor=b.dataset.cor||null; touch();
+  };
+  outraInp.oninput=()=>{ e.cor=outraInp.value; touch(); };
+  pintarCores();
 
   $('#eTitle').oninput=ev=>{ e.title=ev.target.value; touch(); };
   $('#eKind').oninput=ev=>{ e.kind=ev.target.value; scheduleSave(); };
@@ -1854,7 +1943,7 @@ function openPopover(e){
   const arrow=document.createElement('div'); arrow.className='pop-arrow';
   const inner=document.createElement('div'); inner.className='pop-inner';
   const head=document.createElement('div'); head.className='pop-head';
-  head.innerHTML=`<span class="pop-dot" style="background:${topicOf(e.topic).color}"></span>`+
+  head.innerHTML=`<span class="pop-dot" style="background:${corDe(e)}"></span>`+
                  `<span class="pop-t">${esc(e.title)}</span>`+
                  `<span class="pop-when">${fmtShort(e.t0)}</span>`;
   const x=document.createElement('button');

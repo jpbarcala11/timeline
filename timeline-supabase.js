@@ -179,13 +179,16 @@ const linhaTrilha = (t, i, off, uid) => ({
   ordem: i, visivel: !off.includes(t.id)
 });
 
-const linhaMarcacao = (e, uid) => ({
+export const linhaMarcacao = (e, uid) => ({
   id: e.id, owner_id: uid, trilha_id: e.topic,
   ts_ms: e.t0, fim_ms: e.t1 ?? null,
   titulo: e.title || '(sem título)',
   descricao: e.desc || null,
   tipo: e.kind || 'acontecimento',
   estado: PARA_BANCO[e.status] || 'registrado',
+  // A cor de destaque mora em metadados.cor. O upsert troca o jsonb inteiro,
+  // então o que mais houver ali (e.meta) volta junto para não se perder.
+  metadados: { ...(e.meta || {}), ...(e.cor ? { cor: e.cor } : {}) },
   // Visão de projetos. Numa marcação comum tudo isto é null, e a linha fica
   // idêntica à de antes — inclusive para o diff, que compara por igualdade.
   item_pai_id:    e.pai ?? null,
@@ -194,6 +197,12 @@ const linhaMarcacao = (e, uid) => ({
   responsavel_id: e.responsavel ?? null,
   entregue_em_ms: e.entregueEm ?? null
 });
+
+// O inverso: separa a cor do resto dos metadados.
+export const lerMetadados = md => {
+  const { cor = null, ...meta } = md || {};
+  return { cor, meta: Object.keys(meta).length ? meta : null };
+};
 
 const linhaAnexo = (a, marcacaoId, uid) => {
   const ehLink = a.type === 'link';
@@ -257,6 +266,7 @@ export async function pullDoc() {
   }
 
   const events = mc.data.map(m => ({
+    ...lerMetadados(m.metadados),
     id: m.id, topic: m.trilha_id, title: m.titulo,
     t0: Number(m.ts_ms), t1: m.fim_ms == null ? null : Number(m.fim_ms),
     status: PARA_APP[m.estado] || 'done',
