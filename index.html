@@ -135,6 +135,8 @@
     border-bottom:1px solid var(--mist)}
   .tick{position:absolute;top:0;height:100%;border-left:1px solid var(--mist);padding-left:6px;
     font-size:11px;color:var(--steel);white-space:nowrap;padding-top:8px;font-variant-numeric:tabular-nums}
+  .tick.rot{border-color:transparent;background:var(--white) padding-box;height:29px;padding-right:2px}
+  .tick.ctx{color:var(--graphite)}
   .gridline{position:absolute;top:30px;bottom:0;border-left:1px solid rgba(32,32,32,.05);pointer-events:none}
 
   .axis{position:absolute;left:0;right:0;height:2px;background:
@@ -741,6 +743,8 @@ let TOPICS=[], EVENTS=[];
 
 // ---------- ESTADO ----------
 const state={ center:Date.now(), msPerPx:1000*60*60*24*3/100, follow:false,
+  // divisão da régua fixada nos botões (nome em ESCALAS); null = automática
+  escala:null,
   off:new Set(), lanes:null, selected:null, editorIn:'list',
   // visão atual e o que ela precisa lembrar. Fica no localStorage, não no doc:
   // é preferência deste navegador, não dado da linha do tempo.
@@ -942,6 +946,8 @@ function scaleName(){
   if(s<30*365*DAY)return'anos'; return'décadas';
 }
 function ticks(){
+  const fx=escalaFixa();
+  if(fx) return ticksFixos(fx);
   const step=chooseStep(100), out=[], t0=x2t(0), t1=x2t(W());
   if(step.fixed!==undefined){
     const f=step.fixed, off=-new Date(t0).getTimezoneOffset()*M;
@@ -1018,6 +1024,87 @@ function periodoDoZoom(){
   return PERIODOS[PERIODOS.length-1];
 }
 
+// ---------- ESCALA FIXA ----------
+// Os botões ms…década fixam a DIVISÃO da régua sem mexer no período visível.
+// "auto" devolve a escolha ao zoom. vista é o período que o botão abre quando a
+// divisão não cabe no que está na tela (fina demais ou com menos de 2 divisões).
+const ESCALA_MIN_PX=20;
+const ESCALAS=[
+  {nome:'ms',    ms:1,           vista:2*S},
+  {nome:'seg',   ms:S,           vista:2*M},
+  {nome:'min',   ms:M,           vista:3*H},
+  {nome:'hora',  ms:H,           vista:2*DAY},
+  {nome:'dia',   ms:DAY,         vista:30*DAY},
+  {nome:'mês',   ms:CAL_MS.M,    vista:365*DAY},
+  {nome:'ano',   ms:CAL_MS.y,    vista:5*365*DAY},
+  {nome:'década',ms:10*CAL_MS.y, vista:30*365*DAY},
+].map(x=>({...x,per:PERIODOS.find(p=>p.ms===x.ms)}));
+const escalaEscolhida=()=>ESCALAS.find(x=>x.nome===state.escala)||null;
+// Afastando demais, a divisão fixada viraria um borrão: a régua usa a automática
+// enquanto não couber, e a escolha volta a valer ao aproximar.
+function escalaFixa(){
+  const x=escalaEscolhida();
+  return x&&x.ms/state.msPerPx>=ESCALA_MIN_PX?x:null;
+}
+let zoomDaEscala=null;   // {de,para}: zoom que um botão precisou mudar, para o auto desfazer
+function fixarEscala(nome){
+  if(nome===state.escala) nome=null;      // clicar de novo no botão aceso solta
+  const antes=state.msPerPx;
+  const de=zoomDaEscala&&zoomDaEscala.para===antes?zoomDaEscala.de:antes;
+  state.escala=nome;
+  const x=escalaEscolhida();
+  if(!x) state.msPerPx=de;
+  else if(x.ms/antes<ESCALA_MIN_PX||x.ms/antes>W()/2)
+    state.msPerPx=Math.min(MAX_MSPX,Math.max(MIN_MSPX,Math.min(x.vista/W(),x.ms/ESCALA_MIN_PX)));
+  zoomDaEscala=x&&state.msPerPx!==de?{de,para:state.msPerPx}:null;
+  pintarEscala(); render();
+}
+function pintarEscala(){
+  document.querySelectorAll('#zooms button').forEach(b=>
+    b.classList.toggle('on',b.dataset.escala===(state.escala||'')));
+}
+function nomeEscala(){
+  const x=escalaEscolhida();
+  return !x?scaleName():escalaFixa()?`${x.nome} (fixa)`:`${scaleName()} (${x.nome} não cabe neste zoom)`;
+}
+// Rótulo curto da divisão; em viradas (dia 1, janeiro, meia-noite…) e no primeiro
+// da tela ele vem com o contexto, para a régua nunca virar só números soltos.
+function rotuloFixo(x,t,primeiro){
+  const d=new Date(t), dia=`${d.getDate()} ${MES[d.getMonth()]}`;
+  const seg=`${hm(d)}:${p2(d.getSeconds())}`, meiaNoite=!d.getHours()&&!d.getMinutes();
+  switch(x.nome){
+    case'ms':   return primeiro||!d.getMilliseconds()?[`${seg}.${p3(d.getMilliseconds())}`,1]:[p3(d.getMilliseconds()),0];
+    case'seg':  return primeiro||!d.getSeconds()?[seg,1]:[p2(d.getSeconds()),0];
+    case'min':  return primeiro?[`${dia} ${hm(d)}`,1]:meiaNoite?[dia,1]:[hm(d),0];
+    case'hora': return primeiro?[`${dia} ${d.getHours()}h`,1]:meiaNoite?[dia,1]:[`${d.getHours()}h`,0];
+    case'dia':  return primeiro||d.getDate()===1?[dia,1]:[String(d.getDate()),0];
+    case'mês':  return primeiro||!d.getMonth()?[`${MES[d.getMonth()]} ${d.getFullYear()}`,1]:[MES[d.getMonth()],0];
+    default:    return [String(d.getFullYear()),0];
+  }
+}
+function ticksFixos(x){
+  const list=[], rotulos=[], fim=x2t(W());
+  for(let t=x.per.ini(x2t(0));t<fim&&list.length<1000;t=x.per.prox(t)) list.push(t);
+  const larguraRot=txt=>txt.length*6.3+7;
+  // Sem espaço para um rótulo por divisão, numera de 2 em 2, de 5 em 5…; as
+  // linhas verticais continuam todas lá.
+  const PULOS={ms:[1,5,10,50],seg:[1,5,10,30],min:[1,5,10,30],hora:[1,2,3,6]}[x.nome]||[1];
+  const valor=t=>{const d=new Date(t);return {ms:d.getMilliseconds(),seg:d.getSeconds(),
+    min:d.getMinutes(),hora:d.getHours()}[x.nome]||0;};
+  const cabe=larguraRot({ms:'000',seg:'00',min:'00:00',hora:'00h'}[x.nome]||'');
+  const pulo=PULOS.find(k=>k*x.ms/state.msPerPx>=cabe)||PULOS[PULOS.length-1];
+  let livre=0, primeiro=true;
+  list.forEach((t,i)=>{
+    // a divisão cortada pela borda esquerda mostra o rótulo encostado na borda
+    const px=Math.max(0,t2x(t)), [txt,ctx]=rotuloFixo(x,t,primeiro), larg=larguraRot(txt);
+    const prox=i+1<list.length?t2x(list[i+1]):Infinity;
+    if(!ctx&&valor(t)%pulo) return;
+    if(px<livre||(t2x(t)<0&&px+larg>prox)) return;
+    rotulos.push({x:px,txt,ctx}); livre=px+larg; primeiro=false;
+  });
+  return {list,rotulos};
+}
+
 let botaoApertado=false;
 window.addEventListener('pointerdown',()=>{ botaoApertado=true; },true);
 window.addEventListener('pointerup',()=>{ botaoApertado=false; },true);
@@ -1036,13 +1123,15 @@ function render(){
   const w=W(), now=Date.now();
   if(state.follow) state.center=now;
 
-  const {list,step}=ticks();
+  const {list,step,rotulos}=ticks();
   let rh='',grid='';
   for(const t of list){
   const x=t2x(t);
-  rh +=`<div class="tick" style="left:${x}px">${fmtTick(t,step)}</div>`;
+  rh +=`<div class="tick" style="left:${x}px">${rotulos?'':fmtTick(t,step)}</div>`;
   grid+=`<div class="gridline" style="left:${x}px"></div>`;
   }
+  for(const r of rotulos||[])
+    rh+=`<div class="tick rot${r.ctx?' ctx':''}" style="left:${r.x}px">${r.txt}</div>`;
   ruler.innerHTML=rh;
 
   const nx=Math.max(0,Math.min(w,t2x(now)));
@@ -1057,7 +1146,7 @@ function render(){
     nowEl.style.left=xn+'px';
     nowLbl.style.left=xn+'px'; nowLbl.style.top='';
     document.getElementById('centerDate').textContent=
-      `centro: ${fmtFull(state.center,state.msPerPx<50)} · escala: ${scaleName()}`;
+      `centro: ${fmtFull(state.center,state.msPerPx<50)} · escala: ${nomeEscala()}`;
     return;
   }
 
@@ -1080,7 +1169,7 @@ function render(){
   nowLbl.style.left=xn+'px'; nowLbl.style.top=(lastAy+14)+'px';
 
   document.getElementById('centerDate').textContent=
-  `centro: ${fmtFull(state.center,state.msPerPx<50)} · escala: ${scaleName()}`;
+  `centro: ${fmtFull(state.center,state.msPerPx<50)} · escala: ${nomeEscala()}`;
 
   positionPopover();
   listaAcompanha();
@@ -1122,7 +1211,9 @@ function laneHtml(ids,li,n,w,now){
   // Agrupa por período do calendário, conforme o zoom: no zoom de meses junta
   // por mês; aproximando, por semana, dia, hora…; afastando, por ano, década.
   // O período escolhido é o menor que ainda ocupa GRUPO_MIN_PX na tela.
-  const per=periodoDoZoom();
+  // Com a escala fixada mais fina que isso, vale ela: "dia" agrupa por dia.
+  const auto=periodoDoZoom(), fx=escalaFixa();
+  const per=fx&&fx.ms<auto.ms?fx.per:auto;
   const items=[], porPeriodo=new Map();
   for(const e of vis){
     const x0=t2x(e.t0);
@@ -2276,6 +2367,9 @@ canvas.addEventListener('click',ev=>{
     // já agrupado pelo período seguinte (semanas, dias…).
     const b0=+cl.dataset.b0, b1=+cl.dataset.b1;
     if(b1>b0){
+      // Dentro do grupo, uma escala fixa maior que ele deixaria a régua vazia.
+      const fx=escalaEscolhida();
+      if(fx&&b1-b0<2*fx.ms){ state.escala=null; zoomDaEscala=null; pintarEscala(); }
       const pad=(b1-b0)*0.04;
       state.center=(b0+b1)/2;
       state.msPerPx=Math.min(MAX_MSPX,Math.max(MIN_MSPX,(b1-b0+2*pad)/Math.max(200,W()-30)));
@@ -2312,12 +2406,15 @@ window.addEventListener('keydown',ev=>{
 });
 function zoomBy(f){state.msPerPx=Math.min(MAX_MSPX,Math.max(MIN_MSPX,state.msPerPx*f));render();}
 
-[['ms',2*S],['seg',2*M],['min',3*H],['hora',2*DAY],['dia',30*DAY],
- ['mês',365*DAY],['ano',5*365*DAY],['década',30*365*DAY]].forEach(([n,span])=>{
-  const b=document.createElement('button'); b.textContent=n;
-  b.onclick=()=>{state.msPerPx=Math.max(MIN_MSPX,span/W());render();};
+[{nome:'',rotulo:'auto',dica:'Régua automática, conforme o zoom'},
+ ...ESCALAS.map(x=>({nome:x.nome,rotulo:x.nome,dica:`Dividir a régua por ${x.nome}, mantendo o período na tela`}))]
+.forEach(({nome,rotulo,dica})=>{
+  const b=document.createElement('button');
+  b.textContent=rotulo; b.title=dica; b.dataset.escala=nome;
+  b.onclick=()=>fixarEscala(nome||null);
   document.getElementById('zooms').appendChild(b);
 });
+pintarEscala();
 const btnFollow=document.getElementById('btnFollow');
 function syncFollow(){btnFollow.classList.toggle('on',state.follow);}
 btnFollow.onclick=()=>{state.follow=!state.follow;syncFollow();render();};
